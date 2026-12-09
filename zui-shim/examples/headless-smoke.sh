@@ -21,6 +21,7 @@ trap cleanup EXIT
 WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=gles2 WLR_LIBINPUT_NO_DEVICES=1 LIBSEAT_BACKEND=noop \
   umbriel -c "$RUN/umbriel.toml" >"$RUN/umbriel.log" 2>&1 &
 UMBRIEL_PID=$!
+disown "$UMBRIEL_PID" 2>/dev/null || true
 
 DISPLAY_SOCKET=""
 for _ in $(seq 100); do
