@@ -1,0 +1,74 @@
+# 08 构建与验证流程
+
+## 目录约定
+
+```
+Ailunia/
+├── README.md
+├── docs/
+├── noctalia/            # 上游 fork（git submodule 或直接 clone）
+│   ├── meson.build      # 加 custom_target 调 zig build
+│   └── lib/render/      # 后端替换发生在这里
+└── zui-shim/            # Zig：zui → C ABI 薄封装
+    ├── build.zig
+    └── src/shim.zig
+```
+
+## 构建
+
+```sh
+# 1) zui 封装（Zig）
+cd zui-shim && zig build -Doptimize=ReleaseFast
+
+# 2) noctalia（C++，meson 会调用上面的产物）
+cd ../noctalia
+meson setup build --buildtype=release --prefix=$HOME/.local
+ninja -C build
+meson install -C build
+```
+
+约定：
+
+- Zig 产物固定为 `libailunia_zui.a`，路径写进 `meson.build`，不依赖环境变量。
+- 版本锁定：zui 用 tag 而非 `main`；升级单独一个 PR，跑完整回归。
+- 编译并行度：`ninja -j 8`，`nice -n 10`（全量 ~10 分钟，增量 < 2 分钟）。
+
+## 验证环境
+
+复用 calico 的 headless 思路（wlroots headless → 嵌套 umbriel → 目标 shell）：
+
+```sh
+XDG_RUNTIME_DIR=/tmp/ailunia/run \
+WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=gles2 \
+  noctalia-greeter-compositor &          # 提供无 DRM 的父合成器
+WAYLAND_DISPLAY=wayland-1 umbriel &      # 需要 layer-shell 的嵌套合成器
+XDG_RUNTIME_DIR=/tmp/ailunia/run WAYLAND_DISPLAY=wayland-2 \
+  ./noctalia --config <测试配置> &
+```
+
+要点：`noctalia-greeter-compositor` 不提供 `wlr-layer-shell`，必须再嵌一层 umbriel，
+否则 bar 起不来（会报 `missing compositor/shm/layer-shell globals`）。
+
+## 内存采样
+
+```sh
+awk '/^Rss:/{r=$2}/^Pss:/{p=$2}/^Pss_File:/{f=$2}/^Pss_Anon:/{a=$2}
+     END{printf "rss=%.1f pss=%.1f file=%.1f anon=%.1f (MB)\n",
+         r/1024,p/1024,f/1024,a/1024}' /proc/$PID/smaps_rollup
+```
+
+- 每 10 s 采一次，至少 3 分钟，看趋势不看单点（噪声 ±1 MB）。
+- 版本对比必须同一环境、同一配置、同一插件集。
+
+## golden image 回归
+
+1. 固定输出分辨率与缩放（3840×2160 @1.5）。
+2. 每个界面截图：bar、启动器、控制中心、设置、通知、锁屏、OSD、剪贴板。
+3. 与基线做像素 diff，阈值 3%（允许抗锯齿差异）。
+4. 失败时输出 diff 图，人工判断是"设计差异"还是"回归"。
+
+## 提交纪律
+
+- 渲染层替换与上游同步分开提交；不混 refactor。
+- 每个 PR 附：内存采样前后对比 + 至少 4 张 golden image。
+- 不提交 `build/`、`zig-cache/`、`zig-out/`。

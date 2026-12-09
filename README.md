@@ -1,0 +1,45 @@
+# Ailunia
+
+zui 版 Noctalia：用 **zui (Zig/Vulkan)** 替换 noctalia 的 **GLES + Cairo/Pango** 渲染层，
+保留 noctalia 的全部功能、配置、插件 API 与外观，先只支持 **umbriel** 合成器。
+
+## 一句话结论
+
+不复刻、不改写、不换栈 —— **只换渲染后端**。复用 noctalia 约 70% 的代码
+（服务层、配置、插件宿主、全部界面逻辑），把 `lib/render` 与文本层换成 zui。
+
+| 项 | 结论 |
+|---|---|
+| 基线 | noctalia 5.7.0（上游 fork），只保留 umbriel driver |
+| 引擎 | zui（Zig + Vulkan），通过 C ABI 薄封装嵌入 |
+| 语言 | C++23（noctalia 现有代码）+ Zig（zui） |
+| 目标内存 | **40–55 MB**（不是 20 MB，原因见 `docs/04-measurements.md`） |
+| 工程量 | 17–23 周 ≈ 4–6 人月 |
+| 首版可用 | 1.5–2 个月 |
+| 外观/动效等价 | 3–4 个月 |
+
+## 预期收益与边界
+
+- 能拿到的：摆脱 Cairo/Pango 的整串光栅化、GLES 后端和每串一张纹理；
+  换成共享字形 atlas + Vulkan 提交。实测这部分上限约 **15–20 MB**。
+- 拿不到的：24 个 Luau VM（22.3 MB）与 GPU 缓冲（约 40 MB）与渲染层无关，
+  换 zui 一点都动不到。所以到不了 calico 那个量级。
+
+## 文档
+
+| 文件 | 内容 |
+|---|---|
+| `docs/01-decision.md` | 六种技术栈的选型对比与最终结论 |
+| `docs/02-goal.md` | "完全兼容"的定义、兼容面清单、验收口径 |
+| `docs/03-architecture.md` | 后端替换架构、FFI 边界、线程与所有权规则 |
+| `docs/04-measurements.md` | 本机实测数据（noctalia / 插件 VM / calico 对照） |
+| `docs/05-plan.md` | 里程碑、周级排期、每个阶段的验收标准 |
+| `docs/06-risks.md` | 风险清单、跟版策略、放弃条件 |
+| `docs/07-rejected.md` | 被否掉的路线（共享 VM、文本缓存降额、整栈重写） |
+| `docs/08-workflow.md` | 构建、headless 验证、golden image 流程 |
+
+## 状态
+
+- 2026-12-10：方案定稿，尚未开工。
+- 已完成的先期工作（在 noctalia fork 上验证过）：内存回收 patch、
+  `plugins stats` 计量 —— 见 `docs/04-measurements.md`。
