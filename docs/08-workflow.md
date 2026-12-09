@@ -18,11 +18,11 @@ Ailunia/
 
 ```sh
 # 1) zui 封装（Zig）
-cd zui-shim && zig build -Doptimize=ReleaseFast
+cd zui-shim && zig build --release=fast
 
 # 2) noctalia（C++，meson 会调用上面的产物）
 cd ../noctalia
-meson setup build --buildtype=release --prefix=$HOME/.local
+meson setup build --buildtype=release --prefix=$HOME/.local -Dzui=true
 ninja -C build
 meson install -C build
 ```
@@ -30,12 +30,24 @@ meson install -C build
 约定：
 
 - Zig 产物固定为 `libailunia_zui.a`，路径写进 `meson.build`，不依赖环境变量。
+- `zig build` 的优化档位用 `--release=fast`（Zig 0.17 的根包带
+  `preferred_optimize_mode`，不再接受 `-Doptimize`）。
+- 关闭 zui：`meson configure build -Dzui=false`，用于对照上游行为。
 - 版本锁定：zui 用 tag 而非 `main`；升级单独一个 PR，跑完整回归。
 - 编译并行度：`ninja -j 8`，`nice -n 10`（全量 ~10 分钟，增量 < 2 分钟）。
 
 ## 验证环境
 
-复用 calico 的 headless 思路（wlroots headless → 嵌套 umbriel → 目标 shell）：
+M0 的 zui 矩形验收不需要 layer-shell，直接让 umbriel 跑 wlroots headless
+后端即可：
+
+```sh
+cd zui-shim
+./examples/headless-smoke.sh         # 截图在 /tmp/opencode/ailunia-run/smoke.png
+```
+
+M1 起要验证 bar/面板（需要 `wlr-layer-shell`），复用 calico 的 headless 思路
+（wlroots headless → 嵌套 umbriel → 目标 shell）：
 
 ```sh
 XDG_RUNTIME_DIR=/tmp/ailunia/run \

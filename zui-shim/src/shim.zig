@@ -1,0 +1,309 @@
+// Copyright (c) 2026 Ailunia contributors
+// SPDX-License-Identifier: MIT
+//
+// C ABI boundary between the C++ noctalia fork and zui (Zig/Vulkan).
+// Only POD and opaque pointers cross this file; see docs/03-architecture.md.
+
+const std = @import("std");
+const zui = @import("zui");
+
+/// Compile-time feature selection for the zui module. Today this mirrors the
+// defaults; it lives here so the shim, not the vendored zui, owns the choice.
+pub const zui_features: zui.Features = .{};
+
+pub const version: [:0]const u8 = "0.1.0";
+pub const zui_version: [:0]const u8 = "0.1.2";
+pub const abi_version: u32 = 1;
+
+const Status = struct {
+    const ok: c_int = 0;
+    const unavailable: c_int = 1;
+    const out_of_memory: c_int = 2;
+    const invalid_argument: c_int = 3;
+    const unsupported: c_int = 4;
+};
+
+const CSurface = extern struct {
+    display: ?*anyopaque,
+    surface: ?*anyopaque,
+};
+
+const CSize = extern struct {
+    width: u32,
+    height: u32,
+    scale: f32,
+};
+
+const CRect = extern struct {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+};
+
+const CColor = extern struct {
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+};
+
+const CRadii = extern struct {
+    top_left: f32,
+    top_right: f32,
+    bottom_right: f32,
+    bottom_left: f32,
+};
+
+const CFrame = extern struct {
+    drawn: u8,
+    more: u8,
+    reserved16: u16,
+    instances: u32,
+    draws: u32,
+};
+
+const CCommand = extern struct {
+    kind: u32,
+    tag: u32,
+    rect: CRect,
+    radii: CRadii,
+    fill: CColor,
+    edge: CColor,
+    edge_width: f32,
+    opacity: f32,
+    transform: [6]f32,
+    clip: CRect,
+    clip_radius: f32,
+    flags: u32,
+    reserved: [4]u32,
+};
+
+const command_box: u32 = 0;
+const command_push: u32 = 1;
+const command_pop: u32 = 2;
+
+const flag_has_clip: u32 = 1;
+const flag_has_edge: u32 = 2;
+
+comptime {
+    std.debug.assert(@sizeOf(CSize) == 12);
+    std.debug.assert(@sizeOf(CRect) == 16);
+    std.debug.assert(@sizeOf(CColor) == 16);
+    std.debug.assert(@sizeOf(CRadii) == 16);
+    std.debug.assert(@sizeOf(CFrame) == 12);
+    std.debug.assert(@sizeOf(CCommand) == 144);
+    std.debug.assert(@offsetOf(CCommand, "rect") == 8);
+    std.debug.assert(@offsetOf(CCommand, "transform") == 80);
+    std.debug.assert(@offsetOf(CCommand, "clip") == 104);
+    std.debug.assert(@offsetOf(CCommand, "flags") == 124);
+}
+
+const Handle = struct {
+    canvas: *zui.Canvas,
+    size: zui.Size,
+};
+
+fn setStatus(out: ?*c_int, status: c_int) void {
+    if (out) |p| p.* = status;
+}
+
+fn statusFromError(err: anyerror) c_int {
+    return switch (err) {
+        error.OutOfMemory => Status.out_of_memory,
+        else => Status.unavailable,
+    };
+}
+
+fn toSize(size: CSize) zui.Size {
+    return .{ .width = size.width, .height = size.height, .scale = size.scale };
+}
+
+fn toRect(rect: CRect) zui.Rect {
+    return .{ .x = rect.x, .y = rect.y, .w = rect.width, .h = rect.height };
+}
+
+fn toRadii(radii: CRadii) [4]f32 {
+    return .{ radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left };
+}
+
+fn toFill(color: CColor, opacity: f32) zui.Fill {
+    return .{ .color = .{ color.r, color.g, color.b, color.a * opacity } };
+}
+
+fn toEdge(color: CColor, width: f32, opacity: f32) zui.Edge {
+    return .{ .color = .{ color.r, color.g, color.b, color.a * opacity }, .width = width };
+}
+
+fn addBox(scene: *zui.Scene, command: *const CCommand) void {
+    const opacity = std.math.clamp(command.opacity, 0.0, 1.0);
+    const edge: ?zui.Edge = if (command.flags & flag_has_edge != 0)
+        toEdge(command.edge, command.edge_width, opacity)
+    else
+        null;
+    scene.item(command.tag, .{ .box = .{
+        .rect = toRect(command.rect),
+        .radii = toRadii(command.radii),
+        .fill = toFill(command.fill, opacity),
+        .edge = edge,
+    } });
+}
+
+fn addPush(scene: *zui.Scene, command: *const CCommand) void {
+    var group: zui.Group = .{
+        .transform = command.transform,
+        .alpha = std.math.clamp(command.opacity, 0.0, 1.0),
+    };
+    if (command.flags & flag_has_clip != 0) {
+        group.clip = .{ .rect = toRect(command.clip), .radius = command.clip_radius };
+    }
+    scene.push(command.tag, group);
+}
+
+fn nowNs() u64 {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    return @intCast(std.Io.Clock.awake.now(io).nanoseconds);
+}
+
+pub export fn ailunia_zui_version() callconv(.c) [*:0]const u8 {
+    return version.ptr;
+}
+
+pub export fn ailunia_zui_zui_version() callconv(.c) [*:0]const u8 {
+    return zui_version.ptr;
+}
+
+pub export fn ailunia_zui_abi_version() callconv(.c) u32 {
+    return abi_version;
+}
+
+pub export fn ailunia_zui_create(
+    surface: ?*const CSurface,
+    size: CSize,
+    out_status: ?*c_int,
+) callconv(.c) ?*Handle {
+    setStatus(out_status, Status.ok);
+
+    const surface_desc = surface orelse {
+        setStatus(out_status, Status.invalid_argument);
+        return null;
+    };
+    const display = surface_desc.display orelse {
+        setStatus(out_status, Status.invalid_argument);
+        return null;
+    };
+    const window = surface_desc.surface orelse {
+        setStatus(out_status, Status.invalid_argument);
+        return null;
+    };
+    if (size.width == 0 or size.height == 0 or !(size.scale > 0.0) or !std.math.isFinite(size.scale)) {
+        setStatus(out_status, Status.invalid_argument);
+        return null;
+    }
+
+    const canvas = zui.Canvas.open(
+        std.heap.c_allocator,
+        .{ .display = display, .window = window },
+        toSize(size),
+    ) catch |err| {
+        setStatus(out_status, statusFromError(err));
+        return null;
+    };
+
+    const handle = std.heap.c_allocator.create(Handle) catch {
+        canvas.close();
+        setStatus(out_status, Status.out_of_memory);
+        return null;
+    };
+    handle.* = .{ .canvas = canvas, .size = toSize(size) };
+    return handle;
+}
+
+pub export fn ailunia_zui_destroy(self: ?*Handle) callconv(.c) void {
+    const handle = self orelse return;
+    handle.canvas.close();
+    std.heap.c_allocator.destroy(handle);
+}
+
+pub export fn ailunia_zui_resize(self: ?*Handle, size: CSize) callconv(.c) c_int {
+    const handle = self orelse return Status.invalid_argument;
+    if (size.width == 0 or size.height == 0 or !(size.scale > 0.0) or !std.math.isFinite(size.scale)) {
+        return Status.invalid_argument;
+    }
+    handle.size = toSize(size);
+    handle.canvas.resize(handle.size);
+    handle.canvas.damage(.{
+        .x = 0,
+        .y = 0,
+        .w = @floatFromInt(size.width),
+        .h = @floatFromInt(size.height),
+    });
+    return Status.ok;
+}
+
+pub export fn ailunia_zui_submit(
+    self: ?*Handle,
+    now_ns: u64,
+    commands: ?[*]const CCommand,
+    count: usize,
+    background: CColor,
+    out_frame: ?*CFrame,
+) callconv(.c) c_int {
+    const handle = self orelse return Status.invalid_argument;
+    if (count > 0 and commands == null) {
+        return Status.invalid_argument;
+    }
+
+    const scene = handle.canvas.scene(0);
+    scene.begin();
+
+    var supported = true;
+    if (commands) |items| {
+        for (items[0..count]) |*command| {
+            switch (command.kind) {
+                command_box => addBox(scene, command),
+                command_push => addPush(scene, command),
+                command_pop => scene.pop(),
+                else => supported = false,
+            }
+        }
+    }
+
+    scene.end();
+    const frame = handle.canvas.frame(
+        if (now_ns == 0) nowNs() else now_ns,
+        .{ background.r, background.g, background.b, background.a },
+    );
+
+    if (out_frame) |out| {
+        out.* = .{
+            .drawn = @intFromBool(frame.drawn),
+            .more = @intFromBool(frame.more),
+            .reserved16 = 0,
+            .instances = frame.instances,
+            .draws = frame.draws,
+        };
+    }
+
+    return if (supported) Status.ok else Status.unsupported;
+}
+
+pub export fn ailunia_zui_now_ns() callconv(.c) u64 {
+    return nowNs();
+}
+
+test "C ABI sizes match the public header" {
+    try std.testing.expectEqual(@as(usize, 144), @sizeOf(CCommand));
+    try std.testing.expectEqual(@as(usize, 12), @sizeOf(CFrame));
+    try std.testing.expectEqual(@as(usize, 12), @sizeOf(CSize));
+}
+
+test "rect and radii conversion keeps order" {
+    const rect: CRect = .{ .x = 1, .y = 2, .width = 3, .height = 4 };
+    const converted = toRect(rect);
+    try std.testing.expectEqual(@as(f32, 1), converted.x);
+    try std.testing.expectEqual(@as(f32, 4), converted.h);
+
+    const radii: CRadii = .{ .top_left = 1, .top_right = 2, .bottom_right = 3, .bottom_left = 4 };
+    try std.testing.expectEqual([4]f32{ 1, 2, 3, 4 }, toRadii(radii));
+}

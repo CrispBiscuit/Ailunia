@@ -1,0 +1,16 @@
+.{
+    .name = .ailunia_zui,
+    .version = "0.1.0",
+    .fingerprint = 0x75c6ab00ebf7f679,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .zui = .{ .path = "../third_party/zui" },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "include",
+        "src",
+        "examples",
+    },
+}

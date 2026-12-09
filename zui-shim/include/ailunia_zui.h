@@ -1,0 +1,138 @@
+/*
+ * Ailunia zui shim — C ABI for the zui (Zig/Vulkan) renderer.
+ *
+ * The shim is deliberately a thin, opaque boundary: no C++ types, no Zig
+ * types, no ownership transfer of strings or slices. Callers submit one
+ * flat command array per surface per frame and the shim turns it into a zui
+ * scene. See docs/03-architecture.md ("边界规则").
+ *
+ * Status: M0 (ABI v1). Only boxes and group push/pop are implemented so far;
+ * picture/glyph/path commands are reserved and return UNSUPPORTED.
+ */
+
+#ifndef AILUNIA_ZUI_H
+#define AILUNIA_ZUI_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define AILUNIA_ZUI_ABI_VERSION 1u
+
+#define AILUNIA_ZUI_OK 0
+#define AILUNIA_ZUI_ERROR_UNAVAILABLE 1
+#define AILUNIA_ZUI_ERROR_OUT_OF_MEMORY 2
+#define AILUNIA_ZUI_ERROR_INVALID_ARGUMENT 3
+#define AILUNIA_ZUI_ERROR_UNSUPPORTED 4
+
+/* Command kinds. */
+#define AILUNIA_ZUI_COMMAND_BOX 0u
+#define AILUNIA_ZUI_COMMAND_PUSH 1u
+#define AILUNIA_ZUI_COMMAND_POP 2u
+/* Reserved for the RenderBackend port (M1/M2). */
+#define AILUNIA_ZUI_COMMAND_SHADOW 3u
+#define AILUNIA_ZUI_COMMAND_PICTURE 4u
+#define AILUNIA_ZUI_COMMAND_GLYPHS 5u
+#define AILUNIA_ZUI_COMMAND_PATH 6u
+
+/* Command flags. */
+#define AILUNIA_ZUI_FLAG_HAS_CLIP 1u
+#define AILUNIA_ZUI_FLAG_HAS_EDGE 2u
+
+typedef struct ailunia_zui ailunia_zui;
+
+/* On Linux display is wl_display*, surface is wl_surface*. */
+typedef struct ailunia_zui_surface {
+  void* display;
+  void* surface;
+} ailunia_zui_surface;
+
+typedef struct ailunia_zui_size {
+  uint32_t width;
+  uint32_t height;
+  float scale;
+} ailunia_zui_size;
+
+typedef struct ailunia_zui_rect {
+  float x;
+  float y;
+  float width;
+  float height;
+} ailunia_zui_rect;
+
+typedef struct ailunia_zui_color {
+  float r;
+  float g;
+  float b;
+  float a;
+} ailunia_zui_color;
+
+/* Corner radii: top-left, top-right, bottom-right, bottom-left. */
+typedef struct ailunia_zui_radii {
+  float top_left;
+  float top_right;
+  float bottom_right;
+  float bottom_left;
+} ailunia_zui_radii;
+
+typedef struct ailunia_zui_frame {
+  /* 1 if the surface was ready and a frame was submitted. */
+  uint8_t drawn;
+  /* 1 if zui still has work (animation, uploads); submit another frame. */
+  uint8_t more;
+  uint16_t reserved16;
+  uint32_t instances;
+  uint32_t draws;
+} ailunia_zui_frame;
+
+/*
+ * One draw command. Fields that are not relevant for the command kind are
+ * ignored. Logical pixels, origin top-left, straight (non-premultiplied) RGBA.
+ */
+typedef struct ailunia_zui_command {
+  uint32_t kind;
+  uint32_t tag; /* stable per-node tag, used by zui's scene diffing; 0 is valid but not animated */
+  ailunia_zui_rect rect;
+  ailunia_zui_radii radii;
+  ailunia_zui_color fill;
+  ailunia_zui_color edge;
+  float edge_width;
+  float opacity;
+  float transform[6]; /* PUSH: [a b c d e f] column-major 2x3 */
+  ailunia_zui_rect clip; /* PUSH: clip rectangle when FLAG_HAS_CLIP */
+  float clip_radius;
+  uint32_t flags;
+  uint32_t reserved[4];
+} ailunia_zui_command;
+
+const char* ailunia_zui_version(void);
+const char* ailunia_zui_zui_version(void);
+uint32_t ailunia_zui_abi_version(void);
+
+/* Returns NULL on failure and writes the status to out_status (optional). */
+ailunia_zui* ailunia_zui_create(
+    const ailunia_zui_surface* surface, ailunia_zui_size size, int32_t* out_status);
+
+void ailunia_zui_destroy(ailunia_zui* self);
+
+int32_t ailunia_zui_resize(ailunia_zui* self, ailunia_zui_size size);
+
+/*
+ * Builds the frame from `commands`, presents it, and fills out_frame.
+ * `commands` may be NULL when count is 0. Returns one of the status codes.
+ */
+int32_t ailunia_zui_submit(
+    ailunia_zui* self, uint64_t now_ns, const ailunia_zui_command* commands, size_t count,
+    ailunia_zui_color background, ailunia_zui_frame* out_frame);
+
+/* Monotonic clock used by zui frames and animations, in nanoseconds. */
+uint64_t ailunia_zui_now_ns(void);
+
+#ifdef __cplusplus
+} /* extern "C" */
+#endif
+
+#endif /* AILUNIA_ZUI_H */
