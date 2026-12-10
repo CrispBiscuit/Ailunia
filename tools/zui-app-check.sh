@@ -23,6 +23,7 @@ if [ -d "$plugin_src" ]; then
   mkdir -p "$config_home/noctalia/local-plugins"
   cp -a "$plugin_src" "$config_home/noctalia/local-plugins/"
 fi
+cp -a "$root/tests/fixtures/plugins/ailunia-fixture" "$config_home/noctalia/local-plugins/"
 export XDG_RUNTIME_DIR="$run"
 printf '[general]\nshow_cheatsheet = false\n\n[output.HEADLESS-1]\nfocus_at_startup = true\n' > "$run/umbriel.toml"
 if [ -n "${AILUNIA_SCALE:-}" ]; then
@@ -48,6 +49,8 @@ path = "__WALLPAPER__"
 wallpaper = "__LOCK_WALLPAPER__"
 blur_intensity = 0.5
 tint_intensity = 0.2
+transition = ["fade"]
+transition_duration = __LOCK_TRANSITION_MS__
 
 [backdrop]
 enabled = __BACKDROP__
@@ -59,13 +62,22 @@ enabled = __SCREEN_CORNERS__
 size = 24
 
 [plugins]
-enabled = ["local/liuguang"]
+enabled = __PLUGINS_ENABLED__
 
 [[plugins.source]]
 kind = "path"
 location = "__PLUGIN_SOURCE__"
 name = "local"
 enabled = true
+
+[desktop_widgets]
+enabled = __DESKTOP_WIDGETS_ENABLED__
+
+[desktop_widgets.widget.fixture]
+type = "__DESKTOP_WIDGET_TYPE__"
+output = "HEADLESS-1"
+cx = 640.0
+cy = 360.0
 
 [bar.main]
 layer = "top"
@@ -95,14 +107,29 @@ else
   bar_center='["clock"]'
   bar_end='["volume", "battery"]'
 fi
+plugins_enabled='["local/liuguang"]'
+desktop_widgets_enabled=false
+case "${AILUNIA_SURFACE:-}" in
+  plugin-panel|plugin-layer)
+    plugins_enabled='["local/liuguang", "local/ailunia-fixture"]'
+    ;;
+  plugin-desktop-widget)
+    plugins_enabled='["local/liuguang", "local/ailunia-fixture"]'
+    desktop_widgets_enabled=true
+    ;;
+esac
 sed -i -e "s/__SETUP_WIZARD__/${AILUNIA_SETUP_WIZARD:-false}/" \
   -e "s|__BAR_CENTER__|$bar_center|" -e "s|__BAR_END__|$bar_end|" \
   -e "s|__WALLPAPER__|${AILUNIA_WALLPAPER:-$root/noctalia/assets/noctalia-wallpaper.png}|" \
   -e "s|__WALLPAPER_DIR__|$run/wallpapers|" \
   -e "s|__LOCK_WALLPAPER__|${AILUNIA_LOCK_WALLPAPER:-${AILUNIA_WALLPAPER:-$root/noctalia/assets/noctalia-wallpaper.png}}|" \
+  -e "s/__LOCK_TRANSITION_MS__/${AILUNIA_LOCK_TRANSITION_MS:-400}/" \
   -e "s/__BACKDROP__/${AILUNIA_BACKDROP:-false}/" \
   -e "s/__SCREEN_CORNERS__/${AILUNIA_SCREEN_CORNERS:-false}/" \
+  -e "s/__DESKTOP_WIDGETS_ENABLED__/$desktop_widgets_enabled/" \
+  -e "s|__DESKTOP_WIDGET_TYPE__|${AILUNIA_DESKTOP_WIDGET_TYPE:-local/ailunia-fixture:widget}|" \
   -e "s|__PLUGIN_SOURCE__|$config_home/noctalia/local-plugins|" \
+  -e "s|__PLUGINS_ENABLED__|$plugins_enabled|" \
   "$config_home/noctalia/config.toml"
 
 WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=gles2 WLR_LIBINPUT_NO_DEVICES=1 LIBSEAT_BACKEND=noop \
@@ -133,7 +160,7 @@ EOF
 XDG_CONFIG_HOME="$config_home" XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$run/cache" \
   XDG_DATA_HOME="$run/data" XDG_DATA_DIRS="$run/share:/usr/share:/run/current-system/sw/share" \
   WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" \
-  NOCTALIA_RENDERER=zui dbus-run-session -- "$bin" \
+  NOCTALIA_RENDERER="${AILUNIA_RENDERER:-zui}" dbus-run-session -- "$bin" \
   >"$run/noctalia.log" 2>&1 &
 app_pid=$!
 
@@ -155,7 +182,7 @@ if [ "${AILUNIA_LOCK:-0}" = "1" ]; then
   XDG_CONFIG_HOME="$config_home" XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$run/cache" \
     XDG_DATA_HOME="$run/data" WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" \
     "$bin" msg session lock >/dev/null 2>&1 || true
-  sleep 8
+  sleep "${AILUNIA_LOCK_WAIT:-8}"
 fi
 
 WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" umbriel msg cheatsheet-close >/dev/null 2>&1 || true
@@ -211,8 +238,14 @@ case "${AILUNIA_SURFACE:-}" in
     ;;
   plugin-panel)
     sleep 5
-    ipc panel-open local/liuguang:panel
+    ipc panel-open local/ailunia-fixture:panel
     sleep 2
+    ;;
+  plugin-layer)
+    sleep 5
+    ;;
+  plugin-desktop-widget)
+    sleep 5
     ;;
 esac
 
@@ -225,7 +258,7 @@ sleep 1
 pkill -KILL -f "$bin" 2>/dev/null || true
 kill -9 "$umbriel_pid" 2>/dev/null || true
 
-if ! grep -q "renderer: zui" "$run/noctalia.log"; then
+if [ "${AILUNIA_RENDERER:-zui}" = "zui" ] && ! grep -q "renderer: zui" "$run/noctalia.log"; then
   echo "zui backend was not selected" >&2
   tail -40 "$run/noctalia.log" >&2
   exit 1

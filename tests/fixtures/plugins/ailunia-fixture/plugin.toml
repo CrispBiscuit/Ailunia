@@ -1,0 +1,38 @@
+id = "local/ailunia-fixture"
+name = "Ailunia Fixture"
+version = "0.1.0"
+plugin_api = 43
+author = "ailunia"
+license = "MIT"
+icon = "test"
+description = "Headless golden fixture for plugin layer and desktop widget surfaces."
+tags = ["test"]
+
+# Full-output layer used by AILUNIA_SURFACE=plugin-layer. Rendered through
+# layer.render() from Luau, so it also exercises the plugin layer host under zui.
+[[layer]]
+id = "layer"
+entry = "layer.luau"
+layer = "overlay"
+anchors = ["bottom", "left"]
+width = 420
+height = 96
+exclusive_zone = 0
+click_through = true
+keyboard = "none"
+output = "all"
+visible = true
+margins = { left = 24, bottom = 24 }
+
+# Desktop widget used by AILUNIA_SURFACE=plugin-desktop-widget. Placed by
+# [desktop_widgets.widget.fixture] in the harness config.
+[[desktop_widget]]
+id = "widget"
+entry = "desktop.luau"
+
+# Deterministic panel used by AILUNIA_SURFACE=plugin-panel and the golden gate.
+[[panel]]
+id = "panel"
+entry = "panel.luau"
+width = 560
+height = 400

@@ -226,6 +226,9 @@ private:
   // Last wl_fixed_t source size sent on m_viewport; 0 = unset.
   std::int32_t m_viewportSourceWidth = 0;
   std::int32_t m_viewportSourceHeight = 0;
+  // Frames to leave the viewport source unset after a resize: the driver may
+  // still present the old, smaller swapchain image for a frame or two.
+  int m_viewportSourceSkipFrames = 0;
   wp_fractional_scale_v1* m_fractionalScale = nullptr;
   std::optional<std::chrono::steady_clock::time_point> m_lastFrameAt;
   bool m_updateRequested = false;

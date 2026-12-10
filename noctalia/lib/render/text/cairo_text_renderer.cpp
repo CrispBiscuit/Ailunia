@@ -1158,6 +1158,12 @@ bool CairoTextRenderer::drawWithGlyphAtlas(
       ellipsize, useMarkup
   );
   const int firstBaseline = pango_layout_get_baseline(layout);
+  // Colored glyphs and markup color spans carry per-run RGBA ink, which the
+  // single-color glyph atlas cannot represent. Let Cairo rasterize those.
+  if ((useMarkup && containsColorAttribute(layout)) || containsColorGlyph(layout)) {
+    g_object_unref(layout);
+    return false;
+  }
   const float invScale = 1.0F / contentScale;
   const float pscale = 1.0F / static_cast<float>(PANGO_SCALE);
 
@@ -1288,7 +1294,11 @@ bool CairoTextRenderer::drawWithGlyphAtlas(
     return true;
   }
 
-  const Mat3 world = transform * Mat3::translation(x, baselineY);
+  Mat3 world = transform * Mat3::translation(x, baselineY);
+  if (isUnitAxisAligned(world)) {
+    world.m[6] = snapToBufferPixel(world.m[6], contentScale);
+    world.m[7] = snapToBufferPixel(world.m[7], contentScale);
+  }
   for (const auto& [page, quads] : batches) {
     atlas->drawGlyphAtlas(page, quads.data(), quads.size(), color, world);
   }

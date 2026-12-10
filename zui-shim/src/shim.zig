@@ -103,6 +103,8 @@ const command_glyphs: u32 = 5;
 const flag_has_clip: u32 = 1;
 const flag_has_edge: u32 = 2;
 const flag_flip_y: u32 = 4;
+// Alpha glyph page tag (bit 31 is zui's colored-page flag).
+const alpha_page: u32 = 1 << 30;
 
 const fill_solid: u32 = 0;
 const fill_linear: u32 = 1;
@@ -264,7 +266,7 @@ fn addGlyphs(scene: *zui.Scene, command: *const CCommand, quads: []const CQuad) 
     }
     const zquads: []const zui.Quad = @ptrCast(quads[start..end]);
     scene.item(command.tag, .{ .glyphs = .{
-        .page = command.glyph_page,
+        .page = command.glyph_page & ~alpha_page,
         .quads = zquads,
         .color = toColor(command.fill),
     } });
@@ -474,7 +476,11 @@ pub export fn ailunia_zui_picture(
 pub export fn ailunia_zui_glyph_page(self: ?*Handle, colored: c_int, out_page: ?*u32) callconv(.c) c_int {
     const handle = self orelse return Status.invalid_argument;
     const page = handle.canvas.atlas.glyphPage(colored != 0) orelse return Status.unavailable;
-    if (out_page) |out| out.* = page;
+    // A page can legitimately encode texture 0/layer 0, but 0 is the shim's
+    // invalid id. Tag alpha pages so every valid id is non-zero; the tag is
+    // stripped before the page reaches zui.
+    const id = if (colored != 0) page else page | alpha_page;
+    if (out_page) |out| out.* = id;
     return Status.ok;
 }
 
@@ -492,7 +498,7 @@ pub export fn ailunia_zui_glyph_update(
     const data = pixels orelse return;
     if (width == 0 or height == 0 or row == 0) return;
     const len = @as(usize, row) * @as(usize, height);
-    handle.canvas.atlas.glyphUpdate(page, x, y, width, height, data[0..len], row);
+    handle.canvas.atlas.glyphUpdate(page & ~alpha_page, x, y, width, height, data[0..len], row);
 }
 
 pub export fn ailunia_zui_picture_drop(self: ?*Handle, key: ?[*:0]const u8) callconv(.c) void {

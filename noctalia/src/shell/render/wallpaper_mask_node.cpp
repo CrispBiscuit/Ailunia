@@ -5,6 +5,9 @@
 
 void WallpaperMaskNode::draw(RenderBackend& backend, const CustomDrawContext& /*context*/) const {
   if (!backend.supportsCustomPrograms()) {
+    // The mask punches holes with DestinationOut blending. zui's command stream
+    // has no blend-mode switch, so the fallback leaves the wallpaper intact
+    // behind plugin desktop widgets instead of cutting it out.
     return;
   }
   if (!m_params.has_value() || m_params->texture == 0) {

@@ -97,7 +97,7 @@ PY
 check bar "" 0 "$root/tests/golden/bar.png" "0,0,1280,60"
 check bar-1.5x "1.5" 0 "$root/tests/golden/bar-1.5x.png" "0,0,1280,60"
 check lockscreen "" 1 "$root/tests/golden/lockscreen.png" "0,0,1280,720"
-check launcher "" 0 "$root/tests/golden/launcher.png" "0,50,1280,720" launcher
+check launcher "" 0 "$root/tests/golden/launcher.png" "260,50,1020,300" launcher
 check control-center "" 0 "$root/tests/golden/control-center.png" "720,300,935,540" control-center
 check settings "" 0 "$root/tests/golden/settings.png" "0,50,1280,720" settings
 check notification "" 0 "$root/tests/golden/notification.png" "0,50,1280,200" notification
@@ -109,5 +109,7 @@ check desktop-editor "" 0 "$root/tests/golden/desktop-editor.png" "0,50,1280,720
 check screen-corners-tl "" 0 "$root/tests/golden/screen-corners-tl.png" "0,0,64,64" screen-corners true
 check screen-corners-br "" 0 "$root/tests/golden/screen-corners-br.png" "1216,656,1280,720" screen-corners true
 check plugin-panel "" 0 "$root/tests/golden/plugin-panel.png" "350,50,930,580" plugin-panel
+check plugin-layer "" 0 "$root/tests/golden/plugin-layer.png" "20,592,452,700" plugin-layer
+check plugin-desktop-widget "" 0 "$root/tests/golden/plugin-desktop-widget.png" "440,258,842,462" plugin-desktop-widget
 
 echo "golden: ok"

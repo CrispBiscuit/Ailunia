@@ -69,8 +69,14 @@ ZuiSurfaceTarget::ZuiSurfaceTarget(wl_surface* surface) : m_wlSurface(surface) {
 ZuiSurfaceTarget::~ZuiSurfaceTarget() { destroy(); }
 
 void ZuiSurfaceTarget::resize(std::uint32_t bufferWidth, std::uint32_t bufferHeight) {
-  m_width = bufferWidth;
-  m_height = bufferHeight;
+  if (m_handle == nullptr) {
+    m_width = bufferWidth;
+    m_height = bufferHeight;
+    return;
+  }
+  // Surface::resizeRenderTarget() calls this when the configure size changes;
+  // the canvas must follow, or zui keeps presenting the old swapchain extent.
+  (void)ensure(bufferWidth, bufferHeight, m_scale > 0.0F ? m_scale : 1.0F);
 }
 
 void ZuiSurfaceTarget::destroy() {
@@ -675,7 +681,7 @@ ZuiRenderBackend::uploadGlyphBitmap(int width, int height, const std::uint8_t* r
 
   if (page == nullptr) {
     std::uint32_t id = 0;
-    if (ailunia_zui_glyph_page(m_target->handle(), 1, &id) != AILUNIA_ZUI_OK) {
+    if (ailunia_zui_glyph_page(m_target->handle(), 0, &id) != AILUNIA_ZUI_OK) {
       return std::nullopt;
     }
     m_glyphPages.push_back(GlyphPage{.id = id});
@@ -689,16 +695,28 @@ ZuiRenderBackend::uploadGlyphBitmap(int width, int height, const std::uint8_t* r
   }
   if (page->y + page->row + height + 1 > kPageSide) {
     std::uint32_t id = 0;
-    if (ailunia_zui_glyph_page(m_target->handle(), 1, &id) != AILUNIA_ZUI_OK) {
+    if (ailunia_zui_glyph_page(m_target->handle(), 0, &id) != AILUNIA_ZUI_OK) {
       return std::nullopt;
     }
     m_glyphPages.push_back(GlyphPage{.id = id});
     page = &m_glyphPages.back();
   }
 
+  // Non-colored glyph pages are single-channel coverage; Cairo's ARGB32
+  // premultiplied white glyphs carry the same coverage in the red channel.
+  std::vector<std::uint8_t> coverage(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+  for (int y = 0; y < height; ++y) {
+    const std::uint8_t* src = rgba + static_cast<std::size_t>(y) * static_cast<std::size_t>(row);
+    std::uint8_t* dst = coverage.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(width);
+    for (int x = 0; x < width; ++x) {
+      dst[x] = src[static_cast<std::size_t>(x) * 4U];
+    }
+  }
+
   ailunia_zui_glyph_update(
       m_target->handle(), page->id, static_cast<std::uint32_t>(page->x), static_cast<std::uint32_t>(page->y),
-      static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), rgba, static_cast<std::uint32_t>(row)
+      static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), coverage.data(),
+      static_cast<std::uint32_t>(width)
   );
 
   const GlyphAtlasSpot spot{
@@ -714,7 +732,7 @@ ZuiRenderBackend::uploadGlyphBitmap(int width, int height, const std::uint8_t* r
 void ZuiRenderBackend::drawGlyphAtlas(
     std::uint32_t page, const GlyphAtlasQuad* quads, std::size_t count, const Color& color, const Mat3& transform
 ) {
-  if (m_target == nullptr || page == 0 || quads == nullptr || count == 0) {
+  if (m_target == nullptr || quads == nullptr || count == 0) {
     return;
   }
 

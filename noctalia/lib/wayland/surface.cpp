@@ -600,6 +600,11 @@ void Surface::applySurfaceScaleState() {
 }
 
 void Surface::applyViewportSource(std::uint32_t bufferWidth, std::uint32_t bufferHeight) {
+  if (m_viewportSourceSkipFrames > 0) {
+    --m_viewportSourceSkipFrames;
+    clearViewportSource();
+    return;
+  }
   // The source rect must fit the buffer it is committed with, so the backend sets it right before the swap, sized
   // from that swap's actual buffer; any earlier commit (popup resize, frame callback) would apply it to the old one.
   constexpr auto kMaxFixedExtent = static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max() >> 8);
@@ -628,6 +633,13 @@ void Surface::applyViewportSource(std::uint32_t bufferWidth, std::uint32_t buffe
       wl_fixed_from_double(std::min(static_cast<double>(m_height) * exactScale, maxSrcH)), wl_fixed_from_int(1),
       wl_fixed_from_int(static_cast<int>(bufferHeight))
   );
+  // A source rect covering the whole buffer is the default. Skip it entirely so
+  // the first swapchain image after a resize (which may still be the old, smaller
+  // one) never gets a source rect larger than its buffer.
+  if (wl_fixed_to_double(srcW) >= maxSrcW && wl_fixed_to_double(srcH) >= maxSrcH) {
+    clearViewportSource();
+    return;
+  }
   if (srcW == m_viewportSourceWidth && srcH == m_viewportSourceHeight) {
     return;
   }
@@ -664,6 +676,9 @@ void Surface::resizeRenderTarget() {
       && m_renderTarget.isReady()) {
     return;
   }
+  // The backend may present the old swapchain extent for a few frames; keep
+  // the viewport unset until the new buffer is in place.
+  m_viewportSourceSkipFrames = 8;
   m_renderTarget.resize(bufferWidth, bufferHeight);
 }
 

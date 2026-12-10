@@ -55,9 +55,13 @@ zui 版 Noctalia：用 **zui (Zig/Vulkan)** 替换 noctalia 的 **GLES + Cairo/P
 - 2026-12-10：**M2 完成第一版** —— zui 离屏/缓存层记录-重放、锁屏模糊
   壁纸可见、1.5x 分数缩放、bar 1x/1.5x + 锁屏三面 golden image 全部通过。
   详见 `docs/11-m2.md`。M3 开始接通全部表面。
-- 2026-12-10：**M3 进行中** —— 启动器、控制中心、设置、通知、OSD、
-  剪贴板、壁纸面板、会话面板、桌面组件编辑器、屏幕圆角、插件面板已在 zui 上
-  渲染；`tools/golden-check.sh` 覆盖 15 个检查。音频频谱/图/天气/壁纸过渡
-  已加 zui 回退，剩余壁纸遮罩/锁屏过渡/倒计时环。详见 `docs/12-m3.md`。
+- 2026-12-10：**M3 完成（有 1 项受限）** —— 启动器、控制中心、设置、通知、OSD、
+  剪贴板、壁纸面板、会话面板、桌面组件编辑器、屏幕圆角、插件面板/层/桌面组件
+  已在 zui 上渲染；`tools/golden-check.sh` 覆盖 17 个检查。音频频谱/图/天气/
+  壁纸过渡/倒计时环/锁屏过渡均有 zui 回退，壁纸遮罩因 zui 无 DestinationOut
+  暂时不挖洞。详见 `docs/12-m3.md`。
+- 2026-12-11：**M4 进行中** —— `tools/parity-check.sh` 建立 zui vs GLES 基线：
+  bar 0.02%、bar-1.5x 0.00%、启动器 0.08%、设置 0.12%、插件面板 3.32%。
+  详见 `docs/13-m4.md`。
 - 已完成的先期工作（在 noctalia fork 上验证过）：内存回收 patch、
   `plugins stats` 计量 —— 见 `docs/04-measurements.md`。
