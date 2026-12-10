@@ -50,6 +50,9 @@ check() {
   if [ -n "$surface" ]; then
     env_args+=("AILUNIA_SURFACE=$surface")
   fi
+  if [ "$surface" = "plugin-wallpaper-mask" ]; then
+    env_args+=("AILUNIA_DESKTOP_WIDGET_TYPE=local/ailunia-fixture:mask")
+  fi
   if [ "$screen_corners" = "true" ]; then
     env_args+=("AILUNIA_SCREEN_CORNERS=true")
   fi

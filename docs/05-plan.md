@@ -9,9 +9,9 @@
 | M0 | 完成 | `docs/09-m0.md`：C ABI、meson、无头矩形 |
 | M1 | 完成 | `docs/10-m1.md`：真实 bar/向导、共享 Atlas、glyph atlas、内存对照 |
 | M2 | 完成第一版 | `docs/11-m2.md`：离屏/缓存层、锁屏模糊壁纸、1.5x 缩放、三面 golden |
-| M3 | 完成（有 1 项受限） | `docs/12-m3.md`：17 个 golden 检查；插件层/桌面组件/GL 节点回退已接通 |
-| M4 | 完成第一版 | `docs/13-m4.md`：`parity-check.sh --gate` 8 个面全部 ≤3%（最差 1.16%，锁屏过渡） |
-| M5 | 完成第一版 | `docs/14-m5.md`：13 个插件、26 个 entry（10 panel/13 bar/2 desktop/1 layer）全绿 |
+| M3 | 完成 | `docs/12-m3.md`：20 个 golden 检查；插件层/桌面组件/DestinationOut/过渡均已接通 |
+| M4 | 完成 | `docs/13-m4.md`：`parity-check.sh --gate` 20 个 shell 面全部 ≤3% |
+| M5 | 完成 | `docs/14-m5.md`：13 个插件、26 个 entry 全部渲染/日志通过，含 region overlay |
 
 ## 总量
 
@@ -33,7 +33,7 @@
 | M2 | 第 5–6 周 | 模糊层、离屏层、裁剪、分数缩放 | 控制中心/启动器外观可用 |
 | M3 | 第 7–9 周 | 全部表面接通；壁纸过渡 | **日常可替代上游**（功能等价、外观近似） |
 | M4 | 第 10–14 周 | 动效曲线/阴影/圆角参数对齐；golden image 基线 | 像素差 ≤ 3% |
-| M4（当前） | — | `tools/parity-check.sh --gate` 全部通过 | 壁纸遮罩 DestinationOut 已对齐 |
+| M4（当前） | — | `tools/parity-check.sh --gate` 全部通过 | 20 个 shell 面对齐 |
 | M5 | 第 15–20 周 | 插件 UI（`ui.*` 节点）在新后端上的完整验证；长尾 bug | 24 个已装插件全绿 |
 
 ## 每个阶段的"停手条件"

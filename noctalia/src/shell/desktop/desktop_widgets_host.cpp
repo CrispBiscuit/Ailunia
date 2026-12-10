@@ -499,7 +499,8 @@ void DesktopWidgetsHost::applyWallpaperMask(
 ) {
   const bool changed = instance.wallpaperMask.setParams(params);
   instance.surface->setOverlayNode(params.has_value() ? &instance.wallpaperMask : nullptr);
-  if (changed) {
+  if (changed || params.has_value()) {
+    instance.surface->requestLayout();
     instance.surface->requestRedraw();
   }
 }

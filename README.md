@@ -55,16 +55,15 @@ zui 版 Noctalia：用 **zui (Zig/Vulkan)** 替换 noctalia 的 **GLES + Cairo/P
 - 2026-12-10：**M2 完成第一版** —— zui 离屏/缓存层记录-重放、锁屏模糊
   壁纸可见、1.5x 分数缩放、bar 1x/1.5x + 锁屏三面 golden image 全部通过。
   详见 `docs/11-m2.md`。M3 开始接通全部表面。
-- 2026-12-10：**M3 完成（有 1 项受限）** —— 启动器、控制中心、设置、通知、OSD、
+- 2026-12-10：**M3 完成** —— 启动器、控制中心、设置、通知、OSD、
   剪贴板、壁纸面板、会话面板、桌面组件编辑器、屏幕圆角、插件面板/层/桌面组件
-  已在 zui 上渲染；`tools/golden-check.sh` 覆盖 17 个检查。音频频谱/图/天气/
+  已在 zui 上渲染；`tools/golden-check.sh` 覆盖 20 个检查。音频频谱/图/天气/
   壁纸过渡/倒计时环/锁屏过渡均有 zui 回退，壁纸遮罩已用 zui DestinationOut 挖洞。详见 `docs/12-m3.md`。
-- 2026-12-11：**M4 完成第一版** —— `tools/parity-check.sh --gate` 5 个面全部 ≤3%：
-  bar 0.02%、bar-1.5x 0.00%、启动器 0.08%、设置 0.12%、插件面板 0.49%、
-  壁纸遮罩 0.17%、锁屏过渡 1.16%、录屏 overlay 1.08%。
+- 2026-12-11：**M4 完成** —— `tools/parity-check.sh --gate` 20 个 shell 面全部 ≤3%：
+  最大 changed 2.17%（剪贴板），最大 mean 0.521%（控制中心静态开关行）。
   详见 `docs/13-m4.md`。
-- 2026-12-11：**M5 完成第一版** —— `tools/plugin-check.sh` 自动枚举本机 13 个插件、
-  26 个 entry（10 panel / 13 bar / 2 desktop / 1 layer），全部在 zui 上通过；
-  同时修复大 JSON 文件回调的 CPU 预算。详见 `docs/14-m5.md`。
+- 2026-12-11：**M5 完成** —— `tools/plugin-check.sh` 自动枚举本机 13 个插件、
+  26 个 entry（10 panel / 13 bar / 2 desktop / 1 layer），全部渲染/日志通过，
+  包括实际触发的 screen_recorder region overlay。详见 `docs/14-m5.md`。
 - 已完成的先期工作（在 noctalia fork 上验证过）：内存回收 patch、
   `plugins stats` 计量 —— 见 `docs/04-measurements.md`。

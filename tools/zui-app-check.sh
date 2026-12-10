@@ -15,6 +15,9 @@ if [ ! -x "$bin" ]; then
 fi
 
 fusermount -u "$run/gvfs" 2>/dev/null || true
+# Fakes from an earlier headless run can survive and be adopted as an active
+# recorder, which would suppress a fresh region overlay.
+pkill -f "/tmp/opencode/.*/bin/[g]pu-screen-recorder" 2>/dev/null || true
 rm -rf "$run" 2>/dev/null || { sleep 1; rm -rf "$run" 2>/dev/null || true; }
 mkdir -p "$run/wallpapers" "$config_home/noctalia" "$state_home"
 cp "$root/noctalia/assets/noctalia-wallpaper.png" "$run/wallpapers/ailunia.png"
@@ -256,7 +259,7 @@ case "${AILUNIA_SURFACE:-}" in
     ;;
   control-center)
     ipc panel-open control-center
-    sleep 1
+    sleep 3
     ;;
   control-center-audio)
     ipc panel-open control-center audio
@@ -336,6 +339,7 @@ pkill -TERM -f "$bin" 2>/dev/null || true
 sleep 1
 pkill -KILL -f "$bin" 2>/dev/null || true
 kill -9 "$umbriel_pid" 2>/dev/null || true
+pkill -f "/tmp/opencode/.*/bin/[g]pu-screen-recorder" 2>/dev/null || true
 
 if [ "${AILUNIA_RENDERER:-zui}" = "zui" ] && ! grep -q "renderer: zui" "$run/noctalia.log"; then
   echo "zui backend was not selected" >&2

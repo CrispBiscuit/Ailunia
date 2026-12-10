@@ -19,6 +19,9 @@ fi
 
 check() {
   local name=$1 crop=$2 surface=${3:-} scale=${4:-}
+  if [ -n "${AILUNIA_PARITY_ONLY:-}" ] && [ "$name" != "$AILUNIA_PARITY_ONLY" ]; then
+    return 0
+  fi
   local -a results=()
   for renderer in zui gles; do
     local run=$base/run-$name-$renderer
@@ -48,6 +51,12 @@ check() {
         "AILUNIA_PLUGIN_ID=noctalia/screen_recorder"
         "AILUNIA_PLUGIN_PATH=$HOME/.local/state/noctalia/plugins/materialized/official/screen_recorder"
       )
+    fi
+    if [ "$name" = "lockscreen" ]; then
+      args+=("AILUNIA_LOCK=1" "AILUNIA_LOCK_WAIT=8" "AILUNIA_LOCK_TRANSITION_MS=0")
+    fi
+    if [ "$name" = "screen-corners-tl" ] || [ "$name" = "screen-corners-br" ]; then
+      args+=("AILUNIA_SCREEN_CORNERS=true")
     fi
     if [ -n "$scale" ]; then
       args+=("AILUNIA_SCALE=$scale")
@@ -92,5 +101,17 @@ check plugin-panel "360,50,920,450" plugin-panel
 check plugin-wallpaper-mask "360,150,920,570" plugin-wallpaper-mask
 check lockscreen-transition "280,120,1000,620" lockscreen-transition
 check screen-recorder-overlay "260,100,1020,640" screen-recorder-overlay
+check lockscreen "230,520,1050,600"
+check control-center "735,305,935,360" control-center
+check notification "0,50,1280,200" notification
+check osd "480,30,800,120" osd
+check clipboard "270,70,1010,650" clipboard
+check wallpaper "150,48,1130,720" wallpaper
+check session "225,48,1055,185" session
+check desktop-editor "0,50,1280,720" desktop-editor
+check screen-corners-tl "0,0,64,64" screen-corners
+check screen-corners-br "1216,656,1280,720" screen-corners
+check plugin-layer "20,592,452,700" plugin-layer
+check plugin-desktop-widget "440,258,842,462" plugin-desktop-widget
 
 echo "parity: ok"
