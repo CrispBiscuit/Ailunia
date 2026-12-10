@@ -21,6 +21,7 @@ export XDG_RUNTIME_DIR="$run"
 : > "$run/umbriel.toml"
 cat > "$config_home/noctalia/config.toml" <<'EOF'
 [shell]
+setup_wizard_enabled = false
 telemetry_enabled = false
 polkit_agent = false
 clipboard_enabled = false
@@ -102,6 +103,7 @@ if [ ! -s "$run/shot.png" ]; then
   exit 1
 fi
 
+fusermount -u "$run/gvfs" 2>/dev/null || true
 echo "screenshot: $run/shot.png"
 echo "log: $run/noctalia.log"
 echo "zui app check: ok"

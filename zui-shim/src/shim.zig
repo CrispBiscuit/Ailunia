@@ -114,8 +114,43 @@ comptime {
     std.debug.assert(@offsetOf(CCommand, "key") == 224);
 }
 
+const SharedAtlas = struct {
+    atlas: *zui.Atlas,
+    refs: u32,
+};
+
+var shared_atlases: ?std.AutoHashMap(*anyopaque, SharedAtlas) = null;
+
+fn acquireAtlas(display: *anyopaque) !*zui.Atlas {
+    if (shared_atlases == null) {
+        shared_atlases = std.AutoHashMap(*anyopaque, SharedAtlas).init(std.heap.c_allocator);
+    }
+    const map = &shared_atlases.?;
+    if (map.getPtr(display)) |entry| {
+        entry.refs += 1;
+        return entry.atlas;
+    }
+    const atlas = try zui.Atlas.openOwned(std.heap.c_allocator, display);
+    errdefer atlas.close();
+    try map.put(display, .{ .atlas = atlas, .refs = 1 });
+    return atlas;
+}
+
+fn releaseAtlas(display: *anyopaque) void {
+    const map = &(shared_atlases orelse return);
+    const entry = map.getPtr(display) orelse return;
+    if (entry.refs > 1) {
+        entry.refs -= 1;
+        return;
+    }
+    const atlas = entry.atlas;
+    _ = map.remove(display);
+    atlas.close();
+}
+
 const Handle = struct {
     canvas: *zui.Canvas,
+    display: *anyopaque,
     size: zui.Size,
     last_drawn: bool = false,
 };
@@ -259,27 +294,37 @@ pub export fn ailunia_zui_create(
         return null;
     }
 
-    const canvas = zui.Canvas.open(
+    const atlas = acquireAtlas(display) catch |err| {
+        setStatus(out_status, statusFromError(err));
+        return null;
+    };
+    const canvas = zui.Canvas.openShared(
         std.heap.c_allocator,
+        atlas,
         .{ .display = display, .window = window },
         toSize(size),
+        .{ .present = .mailbox, .images = 0, .spare = true },
     ) catch |err| {
+        releaseAtlas(display);
         setStatus(out_status, statusFromError(err));
         return null;
     };
 
     const handle = std.heap.c_allocator.create(Handle) catch {
         canvas.close();
+        releaseAtlas(display);
         setStatus(out_status, Status.out_of_memory);
         return null;
     };
-    handle.* = .{ .canvas = canvas, .size = toSize(size) };
+    handle.* = .{ .canvas = canvas, .display = display, .size = toSize(size) };
     return handle;
 }
 
 pub export fn ailunia_zui_destroy(self: ?*Handle) callconv(.c) void {
     const handle = self orelse return;
+    const display = handle.display;
     handle.canvas.close();
+    releaseAtlas(display);
     std.heap.c_allocator.destroy(handle);
 }
 
