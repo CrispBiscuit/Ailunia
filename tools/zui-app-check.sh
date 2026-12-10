@@ -15,19 +15,20 @@ if [ ! -x "$bin" ]; then
 fi
 
 fusermount -u "$run/gvfs" 2>/dev/null || true
-rm -rf "$run"
+rm -rf "$run" 2>/dev/null || { sleep 1; rm -rf "$run" 2>/dev/null || true; }
 mkdir -p "$run" "$config_home/noctalia" "$state_home"
 export XDG_RUNTIME_DIR="$run"
-printf '[general]\nshow_cheatsheet = false\n' > "$run/umbriel.toml"
+printf '[general]\nshow_cheatsheet = false\n\n[output.HEADLESS-1]\nfocus_at_startup = true\n' > "$run/umbriel.toml"
 if [ -n "${AILUNIA_SCALE:-}" ]; then
-  printf '[output.HEADLESS-1]\nscale = %s\n' "$AILUNIA_SCALE" >> "$run/umbriel.toml"
+  printf 'scale = %s\n' "$AILUNIA_SCALE" >> "$run/umbriel.toml"
 fi
 cat > "$config_home/noctalia/config.toml" <<'EOF'
 [shell]
 setup_wizard_enabled = __SETUP_WIZARD__
 telemetry_enabled = false
+offline_mode = true
 polkit_agent = false
-clipboard_enabled = false
+clipboard_enabled = true
 
 [wallpaper.default]
 path = "__WALLPAPER__"
@@ -117,27 +118,8 @@ fi
 ipc() {
   XDG_CONFIG_HOME="$config_home" XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$run/cache" \
     XDG_DATA_HOME="$run/data" WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" \
-    "$bin" msg "$@" >/dev/null 2>&1 || true
+    "$bin" msg "$@" >>"$run/ipc.log" 2>&1 || true
 }
-
-case "${AILUNIA_SURFACE:-}" in
-  launcher)
-    ipc panel-open launcher
-    sleep 1
-    ;;
-  control-center)
-    ipc panel-open control-center
-    sleep 1
-    ;;
-  settings)
-    ipc settings-open
-    sleep 1
-    ;;
-  notification)
-    ipc notification-show Ailunia "M3 notification"
-    sleep 0.5
-    ;;
-esac
 
 if [ "${AILUNIA_LOCK:-0}" = "1" ]; then
   XDG_CONFIG_HOME="$config_home" XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$run/cache" \
@@ -150,6 +132,40 @@ WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" umbriel msg chea
 sleep 0.5
 WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" umbriel msg cheatsheet-close >/dev/null 2>&1 || true
 sleep 0.5
+
+case "${AILUNIA_SURFACE:-}" in
+  launcher)
+    ipc panel-open launcher
+    sleep 1
+    ;;
+  control-center)
+    ipc panel-open control-center
+    sleep 1
+    ;;
+  control-center-audio)
+    ipc panel-open control-center audio
+    sleep 1
+    ;;
+  settings)
+    ipc settings-open
+    sleep 1
+    ;;
+  notification)
+    ipc notification-show Ailunia "M3 notification"
+    sleep 0.5
+    ;;
+  osd)
+    WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" umbriel msg output-focus-next >/dev/null 2>&1 || true
+    ipc osd-show volume 50
+    sleep 1
+    ;;
+  clipboard)
+    ipc clipboard-copy "Ailunia M3 clipboard"
+    ipc panel-open clipboard
+    sleep 1
+    ;;
+esac
+
 WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" grim "$run/shot.png" 2>"$run/grim.log" || true
 
 sleep "$seconds"

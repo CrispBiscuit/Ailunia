@@ -55,8 +55,8 @@ zui 版 Noctalia：用 **zui (Zig/Vulkan)** 替换 noctalia 的 **GLES + Cairo/P
 - 2026-12-10：**M2 完成第一版** —— zui 离屏/缓存层记录-重放、锁屏模糊
   壁纸可见、1.5x 分数缩放、bar 1x/1.5x + 锁屏三面 golden image 全部通过。
   详见 `docs/11-m2.md`。M3 开始接通全部表面。
-- 2026-12-10：**M3 进行中** —— 启动器、控制中心、设置、通知四个表面已在
-  zui 上渲染，并各自有 golden image；`AILUNIA_SURFACE=...` 无头打开截图，
-  `tools/golden-check.sh` 覆盖 7 个面。详见 `docs/12-m3.md`。
+- 2026-12-10：**M3 进行中** —— 启动器、控制中心、设置、通知、OSD、
+  剪贴板已在 zui 上渲染，并各自有 golden image；`AILUNIA_SURFACE=...`
+  无头打开截图，`tools/golden-check.sh` 覆盖 9 个面。详见 `docs/12-m3.md`。
 - 已完成的先期工作（在 noctalia fork 上验证过）：内存回收 patch、
   `plugins stats` 计量 —— 见 `docs/04-measurements.md`。

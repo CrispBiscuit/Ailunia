@@ -98,5 +98,7 @@ check launcher "" 0 "$root/tests/golden/launcher.png" "0,50,1280,720" launcher
 check control-center "" 0 "$root/tests/golden/control-center.png" "720,300,935,540" control-center
 check settings "" 0 "$root/tests/golden/settings.png" "0,50,1280,720" settings
 check notification "" 0 "$root/tests/golden/notification.png" "0,50,1280,200" notification
+check osd "" 0 "$root/tests/golden/osd.png" "480,30,800,120" osd
+check clipboard "" 0 "$root/tests/golden/clipboard.png" "270,70,1010,650" clipboard
 
 echo "golden: ok"
