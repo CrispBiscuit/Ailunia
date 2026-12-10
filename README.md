@@ -38,6 +38,7 @@ zui 版 Noctalia：用 **zui (Zig/Vulkan)** 替换 noctalia 的 **GLES + Cairo/P
 | `docs/07-rejected.md` | 被否掉的路线（共享 VM、文本缓存降额、整栈重写） |
 | `docs/08-workflow.md` | 构建、headless 验证、golden image 流程 |
 | `docs/09-m0.md` | M0 交付记录：C ABI、meson 接入、无头矩形验证 |
+| `docs/10-m1.md` | M1 进展：zui 后端接管真实表面（bar/设置向导） |
 
 ## 状态
 
@@ -45,6 +46,8 @@ zui 版 Noctalia：用 **zui (Zig/Vulkan)** 替换 noctalia 的 **GLES + Cairo/P
 - 2026-12-10：**M0 完成** —— `zui-shim` 的 C ABI v1 可链接，meson 调
   `zig build`，`noctalia --version` 报告 zui 版本，`ailunia-zui-smoke` 在
   headless umbriel 上画出圆角矩形。详见 `docs/09-m0.md`。
-- M1 进行中：`RenderBackend` 的 zui 实现（矩形/裁剪/图像）。
+- 2026-12-10：**M1 进行中** —— `NOCTALIA_RENDERER=zui` 下真实 bar 与设置
+  向导已由 zui 绘制（矩形/渐变/图片/Cairo 文字），`tools/zui-app-check.sh`
+  无头验证通过。离屏层/模糊/字形 atlas 仍在 M2。详见 `docs/10-m1.md`。
 - 已完成的先期工作（在 noctalia fork 上验证过）：内存回收 patch、
   `plugins stats` 计量 —— 见 `docs/04-measurements.md`。

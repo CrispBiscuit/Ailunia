@@ -11,9 +11,9 @@ const zui = @import("zui");
 // defaults; it lives here so the shim, not the vendored zui, owns the choice.
 pub const zui_features: zui.Features = .{};
 
-pub const version: [:0]const u8 = "0.1.0";
+pub const version: [:0]const u8 = "0.2.0";
 pub const zui_version: [:0]const u8 = "0.1.2";
-pub const abi_version: u32 = 1;
+pub const abi_version: u32 = 2;
 
 const Status = struct {
     const ok: c_int = 0;
@@ -76,15 +76,27 @@ const CCommand = extern struct {
     clip: CRect,
     clip_radius: f32,
     flags: u32,
-    reserved: [4]u32,
+    fill_kind: u32,
+    stop_count: u32,
+    gradient_angle: f32,
+    stop_position: [4]f32,
+    stop_color: [4]CColor,
+    fit: u32,
+    key: [40]u8,
+    reserved: [2]u32,
 };
 
 const command_box: u32 = 0;
 const command_push: u32 = 1;
 const command_pop: u32 = 2;
+const command_picture: u32 = 4;
 
 const flag_has_clip: u32 = 1;
 const flag_has_edge: u32 = 2;
+const flag_flip_y: u32 = 4;
+
+const fill_solid: u32 = 0;
+const fill_linear: u32 = 1;
 
 comptime {
     std.debug.assert(@sizeOf(CSize) == 12);
@@ -92,16 +104,20 @@ comptime {
     std.debug.assert(@sizeOf(CColor) == 16);
     std.debug.assert(@sizeOf(CRadii) == 16);
     std.debug.assert(@sizeOf(CFrame) == 12);
-    std.debug.assert(@sizeOf(CCommand) == 144);
+    std.debug.assert(@sizeOf(CCommand) == 272);
     std.debug.assert(@offsetOf(CCommand, "rect") == 8);
     std.debug.assert(@offsetOf(CCommand, "transform") == 80);
     std.debug.assert(@offsetOf(CCommand, "clip") == 104);
     std.debug.assert(@offsetOf(CCommand, "flags") == 124);
+    std.debug.assert(@offsetOf(CCommand, "fill_kind") == 128);
+    std.debug.assert(@offsetOf(CCommand, "fit") == 220);
+    std.debug.assert(@offsetOf(CCommand, "key") == 224);
 }
 
 const Handle = struct {
     canvas: *zui.Canvas,
     size: zui.Size,
+    last_drawn: bool = false,
 };
 
 fn setStatus(out: ?*c_int, status: c_int) void {
@@ -127,6 +143,10 @@ fn toRadii(radii: CRadii) [4]f32 {
     return .{ radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left };
 }
 
+fn toColor(color: CColor) zui.Color {
+    return .{ color.r, color.g, color.b, color.a };
+}
+
 fn toFill(color: CColor, opacity: f32) zui.Fill {
     return .{ .color = .{ color.r, color.g, color.b, color.a * opacity } };
 }
@@ -141,11 +161,49 @@ fn addBox(scene: *zui.Scene, command: *const CCommand) void {
         toEdge(command.edge, command.edge_width, opacity)
     else
         null;
+
+    var fill: zui.Fill = toFill(command.fill, opacity);
+    if (command.fill_kind == fill_linear and command.stop_count >= 2) {
+        const count: usize = @min(command.stop_count, 4);
+        var stops: [4]zui.Stop = undefined;
+        for (0..count) |i| {
+            const color = toColor(command.stop_color[i]);
+            stops[i] = .{
+                .color = .{ color[0], color[1], color[2], color[3] * opacity },
+                .position = command.stop_position[i],
+            };
+        }
+        fill = .{ .gradient = .{ .linear = .{
+            .angle_degrees = command.gradient_angle,
+            .stops = stops[0..count],
+        } } };
+    }
+
     scene.item(command.tag, .{ .box = .{
         .rect = toRect(command.rect),
         .radii = toRadii(command.radii),
-        .fill = toFill(command.fill, opacity),
+        .fill = fill,
         .edge = edge,
+    } });
+}
+
+fn addPicture(scene: *zui.Scene, command: *const CCommand) void {
+    const key = std.mem.sliceTo(&command.key, 0);
+    if (key.len == 0) {
+        return;
+    }
+    const fit: zui.Fit = switch (command.fit) {
+        1 => .cover,
+        2 => .contain,
+        else => .fill,
+    };
+    scene.item(command.tag, .{ .picture = .{
+        .key = key,
+        .rect = toRect(command.rect),
+        .fit = fit,
+        .radii = toRadii(command.radii),
+        .alpha = std.math.clamp(command.opacity, 0.0, 1.0),
+        .flip_y = command.flags & flag_flip_y != 0,
     } });
 }
 
@@ -231,6 +289,7 @@ pub export fn ailunia_zui_resize(self: ?*Handle, size: CSize) callconv(.c) c_int
         return Status.invalid_argument;
     }
     handle.size = toSize(size);
+    handle.last_drawn = false;
     handle.canvas.resize(handle.size);
     handle.canvas.damage(.{
         .x = 0,
@@ -264,17 +323,34 @@ pub export fn ailunia_zui_submit(
                 command_box => addBox(scene, command),
                 command_push => addPush(scene, command),
                 command_pop => scene.pop(),
+                command_picture => {
+                    const key = std.mem.sliceTo(&command.key, 0);
+                    if (key.len > 0) {
+                        _ = handle.canvas.pictureUse(key);
+                    }
+                    addPicture(scene, command);
+                },
                 else => supported = false,
             }
         }
     }
 
     scene.end();
+    if (!handle.last_drawn) {
+        const scale = if (handle.size.scale > 0.0) handle.size.scale else 1.0;
+        handle.canvas.damage(.{
+            .x = 0,
+            .y = 0,
+            .w = @as(f32, @floatFromInt(handle.size.width)) / scale,
+            .h = @as(f32, @floatFromInt(handle.size.height)) / scale,
+        });
+    }
     const frame = handle.canvas.frame(
         if (now_ns == 0) nowNs() else now_ns,
         .{ background.r, background.g, background.b, background.a },
     );
 
+    handle.last_drawn = frame.drawn;
     if (out_frame) |out| {
         out.* = .{
             .drawn = @intFromBool(frame.drawn),
@@ -288,12 +364,50 @@ pub export fn ailunia_zui_submit(
     return if (supported) Status.ok else Status.unsupported;
 }
 
+pub export fn ailunia_zui_picture(
+    self: ?*Handle,
+    key: ?[*:0]const u8,
+    width: u32,
+    height: u32,
+    pixels: ?[*]const u8,
+) callconv(.c) c_int {
+    const handle = self orelse return Status.invalid_argument;
+    const key_ptr = key orelse return Status.invalid_argument;
+    const data = pixels orelse return Status.invalid_argument;
+    if (width == 0 or height == 0) {
+        return Status.invalid_argument;
+    }
+    const texels = std.math.mul(usize, @as(usize, width), @as(usize, height)) catch
+        return Status.invalid_argument;
+    const bytes = std.math.mul(usize, texels, 4) catch return Status.invalid_argument;
+    handle.canvas.atlas.picture(std.mem.span(key_ptr), .{
+        .format = .rgba8,
+        .width = width,
+        .height = height,
+        .levels = 1,
+        .bytes = data[0..bytes],
+    }) catch |err| return statusFromError(err);
+    return Status.ok;
+}
+
+pub export fn ailunia_zui_picture_drop(self: ?*Handle, key: ?[*:0]const u8) callconv(.c) void {
+    const handle = self orelse return;
+    const key_ptr = key orelse return;
+    handle.canvas.dropPicture(std.mem.span(key_ptr));
+}
+
+pub export fn ailunia_zui_picture_present(self: ?*Handle, key: ?[*:0]const u8) callconv(.c) c_int {
+    const handle = self orelse return Status.invalid_argument;
+    const key_ptr = key orelse return Status.invalid_argument;
+    return if (handle.canvas.atlas.pictureSize(std.mem.span(key_ptr)) != null) 1 else 0;
+}
+
 pub export fn ailunia_zui_now_ns() callconv(.c) u64 {
     return nowNs();
 }
 
 test "C ABI sizes match the public header" {
-    try std.testing.expectEqual(@as(usize, 144), @sizeOf(CCommand));
+    try std.testing.expectEqual(@as(usize, 272), @sizeOf(CCommand));
     try std.testing.expectEqual(@as(usize, 12), @sizeOf(CFrame));
     try std.testing.expectEqual(@as(usize, 12), @sizeOf(CSize));
 }

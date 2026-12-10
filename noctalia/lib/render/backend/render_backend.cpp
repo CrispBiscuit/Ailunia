@@ -2,6 +2,12 @@
 
 #include "render/backend/gles_render_backend.h"
 #include "render/backend/gles_texture_manager.h"
+#ifdef NOCTALIA_HAVE_ZUI
+#include "render/backend/zui_render_backend.h"
+#endif
+
+#include <cstdlib>
+#include <cstring>
 
 void RenderBackend::destroyExtensions() {
   for (auto& entry : m_extensions) {
@@ -15,6 +21,14 @@ void RenderBackend::abandonExtensions() noexcept {
   }
 }
 
-std::unique_ptr<RenderBackend> createDefaultRenderBackend() { return std::make_unique<GlesRenderBackend>(); }
+std::unique_ptr<RenderBackend> createDefaultRenderBackend() {
+#ifdef NOCTALIA_HAVE_ZUI
+  if (const char* renderer = std::getenv("NOCTALIA_RENDERER");
+      renderer != nullptr && std::strcmp(renderer, "zui") == 0) {
+    return std::make_unique<ZuiRenderBackend>();
+  }
+#endif
+  return std::make_unique<GlesRenderBackend>();
+}
 
 std::unique_ptr<TextureManager> createDefaultTextureManager() { return std::make_unique<GlesTextureManager>(); }

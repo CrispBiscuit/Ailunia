@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# M1 smoke: run noctalia on the zui backend in a private headless umbriel session,
+# then capture the screen. The bar must show boxes, text and icons.
+set -euo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+bin=${NOCTALIA_BIN:-$root/noctalia/build/noctalia}
+run=${AILUNIA_RUN_DIR:-/tmp/opencode/ailunia-zui-app}
+seconds=${AILUNIA_SECONDS:-8}
+config_home=$run/config
+state_home=$run/state
+
+if [ ! -x "$bin" ]; then
+  echo "missing $bin; build it first (see docs/09-m0.md)" >&2
+  exit 1
+fi
+
+fusermount -u "$run/gvfs" 2>/dev/null || true
+rm -rf "$run"
+mkdir -p "$run" "$config_home/noctalia" "$state_home"
+export XDG_RUNTIME_DIR="$run"
+: > "$run/umbriel.toml"
+cat > "$config_home/noctalia/config.toml" <<'EOF'
+[shell]
+telemetry_enabled = false
+polkit_agent = false
+clipboard_enabled = false
+
+[bar.main]
+layer = "top"
+position = "top"
+thickness = 34
+background_opacity = 1.0
+compositor_blur = false
+radius = 12
+margin_ends = 180
+margin_edge = 10
+padding = 14
+widget_spacing = 6
+shadow = false
+auto_hide = false
+reserve_space = true
+start = ["launcher", "wallpaper"]
+center = ["clock"]
+end = ["volume", "battery"]
+EOF
+
+WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=gles2 WLR_LIBINPUT_NO_DEVICES=1 LIBSEAT_BACKEND=noop \
+  umbriel -c "$run/umbriel.toml" >"$run/umbriel.log" 2>&1 &
+umbriel_pid=$!
+disown "$umbriel_pid" 2>/dev/null || true
+
+display=""
+for _ in $(seq 100); do
+  display=$(find "$run" -maxdepth 1 -type s -name 'wayland-*' | head -1 || true)
+  [ -n "$display" ] && break
+  sleep 0.1
+done
+if [ -z "$display" ]; then
+  echo "umbriel did not start" >&2
+  tail -30 "$run/umbriel.log" >&2
+  exit 1
+fi
+echo "display: $display"
+
+XDG_CONFIG_HOME="$config_home" XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$run/cache" \
+  XDG_DATA_HOME="$run/data" WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" \
+  NOCTALIA_RENDERER=zui dbus-run-session -- "$bin" >"$run/noctalia.log" 2>&1 &
+app_pid=$!
+
+sleep 4
+if ! kill -0 "$app_pid" 2>/dev/null; then
+  echo "noctalia exited before the screenshot" >&2
+  tail -40 "$run/noctalia.log" >&2
+  kill -9 "$umbriel_pid" 2>/dev/null || true
+  exit 1
+fi
+
+WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" umbriel msg cheatsheet-close >/dev/null 2>&1 || true
+sleep 0.3
+WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" grim "$run/shot.png" 2>"$run/grim.log" || true
+
+sleep "$seconds"
+kill "$app_pid" 2>/dev/null || true
+pkill -TERM -f "$bin" 2>/dev/null || true
+sleep 1
+pkill -KILL -f "$bin" 2>/dev/null || true
+kill -9 "$umbriel_pid" 2>/dev/null || true
+
+if ! grep -q "renderer: zui" "$run/noctalia.log"; then
+  echo "zui backend was not selected" >&2
+  tail -40 "$run/noctalia.log" >&2
+  exit 1
+fi
+if grep -q "zui: submit failed" "$run/noctalia.log"; then
+  echo "zui submit failed" >&2
+  grep "zui:" "$run/noctalia.log" >&2
+  exit 1
+fi
+if [ ! -s "$run/shot.png" ]; then
+  echo "no screenshot at $run/shot.png" >&2
+  cat "$run/grim.log" >&2 || true
+  exit 1
+fi
+
+echo "screenshot: $run/shot.png"
+echo "log: $run/noctalia.log"
+echo "zui app check: ok"

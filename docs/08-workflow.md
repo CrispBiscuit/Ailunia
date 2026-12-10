@@ -46,6 +46,13 @@ cd zui-shim
 ./examples/headless-smoke.sh         # 截图在 /tmp/opencode/ailunia-run/smoke.png
 ```
 
+真实 shell（bar/设置向导）的 zui 后端检查：
+
+```sh
+NOCTALIA_RENDERER=zui ./noctalia/build/noctalia   # 当前图形会话
+./tools/zui-app-check.sh                          # 无头 + 截图
+```
+
 M1 起要验证 bar/面板（需要 `wlr-layer-shell`），复用 calico 的 headless 思路
 （wlroots headless → 嵌套 umbriel → 目标 shell）：
 

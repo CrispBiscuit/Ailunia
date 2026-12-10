@@ -1,0 +1,506 @@
+#include "render/backend/zui_render_backend.h"
+
+#include "core/log.h"
+#include "render/render_target.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <wayland-client.h>
+
+namespace {
+
+  constexpr Logger kLog("zui");
+  constexpr Color kWhite = rgba(1.0F, 1.0F, 1.0F, 1.0F);
+
+  void copyKey(char* destination, std::size_t size, const std::string& key) {
+    const std::size_t length = std::min(key.size(), size - 1U);
+    std::memcpy(destination, key.data(), length);
+    destination[length] = '\0';
+  }
+
+  ailunia_zui_color toAbiColor(const Color& color) {
+    return ailunia_zui_color{color.r, color.g, color.b, color.a};
+  }
+
+  class ZuiFramebuffer final : public RenderFramebuffer {
+  public:
+    ZuiFramebuffer(std::uint32_t width, std::uint32_t height) : m_width(width), m_height(height) {}
+
+    bool valid() const noexcept override { return false; }
+    TextureId colorTexture() const noexcept override { return {}; }
+    std::uint32_t width() const noexcept override { return m_width; }
+    std::uint32_t height() const noexcept override { return m_height; }
+    void abandon() noexcept override {}
+
+  private:
+    std::uint32_t m_width = 0;
+    std::uint32_t m_height = 0;
+  };
+
+} // namespace
+
+// ── ZuiSurfaceTarget ────────────────────────────────────────────────────────
+
+ZuiSurfaceTarget::ZuiSurfaceTarget(wl_surface* surface) : m_wlSurface(surface) {}
+
+ZuiSurfaceTarget::~ZuiSurfaceTarget() { destroy(); }
+
+void ZuiSurfaceTarget::resize(std::uint32_t bufferWidth, std::uint32_t bufferHeight) {
+  m_width = bufferWidth;
+  m_height = bufferHeight;
+}
+
+void ZuiSurfaceTarget::destroy() {
+  if (m_handle != nullptr) {
+    ailunia_zui_destroy(m_handle);
+    m_handle = nullptr;
+  }
+  m_uploaded.clear();
+  m_wlSurface = nullptr;
+  m_width = 0;
+  m_height = 0;
+}
+
+bool ZuiSurfaceTarget::isReady() const noexcept { return m_wlSurface != nullptr; }
+
+bool ZuiSurfaceTarget::ensure(std::uint32_t bufferWidth, std::uint32_t bufferHeight, float scale) {
+  if (m_wlSurface == nullptr || bufferWidth == 0 || bufferHeight == 0) {
+    return false;
+  }
+  if (!(scale > 0.0F) || !std::isfinite(scale)) {
+    scale = 1.0F;
+  }
+
+  if (m_handle == nullptr) {
+    const ailunia_zui_surface surface{
+        .display = wl_proxy_get_display(reinterpret_cast<wl_proxy*>(m_wlSurface)),
+        .surface = m_wlSurface,
+    };
+    int status = AILUNIA_ZUI_OK;
+    m_handle = ailunia_zui_create(
+        &surface, ailunia_zui_size{bufferWidth, bufferHeight, scale}, &status
+    );
+    if (m_handle == nullptr) {
+      if (!m_createFailedLogged) {
+        kLog.warn("zui: cannot create canvas for wl_surface (status {}); will retry", status);
+        m_createFailedLogged = true;
+      }
+      return false;
+    }
+    m_createFailedLogged = false;
+    m_width = bufferWidth;
+    m_height = bufferHeight;
+    m_scale = scale;
+    return true;
+  }
+
+  if (m_width != bufferWidth || m_height != bufferHeight || m_scale != scale) {
+    const int status =
+        ailunia_zui_resize(m_handle, ailunia_zui_size{bufferWidth, bufferHeight, scale});
+    if (status != AILUNIA_ZUI_OK) {
+      kLog.warn("zui: canvas resize failed (status {})", status);
+      return false;
+    }
+    m_width = bufferWidth;
+    m_height = bufferHeight;
+    m_scale = scale;
+  }
+  return true;
+}
+
+bool ZuiSurfaceTarget::ensureUploaded(const ZuiPicture& picture) {
+  if (m_handle == nullptr || picture.key.empty() || picture.width <= 0 || picture.height <= 0
+      || picture.pixels == nullptr) {
+    return false;
+  }
+  if (m_uploaded.contains(picture.key)) {
+    if (ailunia_zui_picture_present(m_handle, picture.key.c_str()) != 0) {
+      return true;
+    }
+    m_uploaded.erase(picture.key);
+  }
+  const int status = ailunia_zui_picture(
+      m_handle, picture.key.c_str(), static_cast<std::uint32_t>(picture.width),
+      static_cast<std::uint32_t>(picture.height), picture.pixels
+  );
+  if (status != AILUNIA_ZUI_OK) {
+    kLog.warn("zui: picture upload failed for {} (status {})", picture.key, status);
+    return false;
+  }
+  m_uploaded.insert(picture.key);
+  return true;
+}
+
+// ── ZuiRenderBackend ────────────────────────────────────────────────────────
+
+ZuiRenderBackend::~ZuiRenderBackend() { cleanup(); }
+
+void ZuiRenderBackend::initialize(GlSharedContext& shared) {
+  (void)shared;
+  kLog.info("renderer: zui {} (Vulkan, C ABI {})", ailunia_zui_zui_version(), ailunia_zui_abi_version());
+}
+
+void ZuiRenderBackend::cleanup() {
+  m_textures.cleanup();
+  m_commands.clear();
+  m_target = nullptr;
+  m_scissorOpen = false;
+  m_offscreen = false;
+}
+
+bool ZuiRenderBackend::makeCurrent(RenderTarget& target) { return target.surfaceTarget() != nullptr; }
+
+bool ZuiRenderBackend::makeCurrentNoSurface() { return true; }
+
+bool ZuiRenderBackend::beginFrame(RenderTarget& target) {
+  auto* surface = dynamic_cast<ZuiSurfaceTarget*>(target.surfaceTarget());
+  if (surface == nullptr) {
+    return false;
+  }
+  if (!surface->ensure(target.bufferWidth(), target.bufferHeight(), target.contentScale())) {
+    return false;
+  }
+
+  m_target = surface;
+  m_commands.clear();
+  m_nextTag = 1;
+  m_scissorOpen = false;
+  m_offscreen = false;
+  m_background = rgba(0.0F, 0.0F, 0.0F, 0.0F);
+  return true;
+}
+
+void ZuiRenderBackend::endFrame(RenderTarget& target) {
+  closeScissor();
+  if (m_target == nullptr) {
+    return;
+  }
+
+  target.beforePresent(target.bufferWidth(), target.bufferHeight());
+
+  const std::uint64_t now = ailunia_zui_now_ns();
+  for (int attempt = 0; attempt < 4; ++attempt) {
+    ailunia_zui_frame frame{};
+    const int status = ailunia_zui_submit(
+        m_target->handle(), now, m_commands.empty() ? nullptr : m_commands.data(), m_commands.size(),
+        toAbiColor(m_background), &frame
+    );
+    if (status != AILUNIA_ZUI_OK) {
+      if (!m_submitErrorLogged) {
+        kLog.warn("zui: submit failed (status {})", status);
+        m_submitErrorLogged = true;
+      }
+      break;
+    }
+    if (!frame.more) {
+      break;
+    }
+  }
+
+  m_target = nullptr;
+  m_commands.clear();
+}
+
+RenderGraphicsResetStatus ZuiRenderBackend::graphicsResetStatus() {
+  return RenderGraphicsResetStatus::NoError;
+}
+
+void ZuiRenderBackend::invalidateGpuResources() {}
+
+void ZuiRenderBackend::abandonAfterGraphicsReset() noexcept { m_textures.abandonGpuResources(); }
+
+std::unique_ptr<RenderSurfaceTarget> ZuiRenderBackend::createSurfaceTarget(wl_surface* surface) {
+  return std::make_unique<ZuiSurfaceTarget>(surface);
+}
+
+std::unique_ptr<RenderFramebuffer>
+ZuiRenderBackend::createFramebuffer(std::uint32_t width, std::uint32_t height) {
+  return std::make_unique<ZuiFramebuffer>(width, height);
+}
+
+void ZuiRenderBackend::bindFramebuffer(const RenderFramebuffer& framebuffer) {
+  (void)framebuffer;
+  m_offscreen = true;
+}
+
+void ZuiRenderBackend::bindDefaultFramebuffer() { m_offscreen = false; }
+
+void ZuiRenderBackend::setViewport(std::uint32_t width, std::uint32_t height) {
+  (void)width;
+  (void)height;
+}
+
+void ZuiRenderBackend::clear(Color color) {
+  if (m_offscreen) {
+    return;
+  }
+  m_background = color;
+}
+
+void ZuiRenderBackend::setBlendMode(RenderBlendMode mode) { (void)mode; }
+
+int ZuiRenderBackend::maxTextureSize() { return 4096; }
+
+void ZuiRenderBackend::append(const ailunia_zui_command& command) { m_commands.push_back(command); }
+
+void ZuiRenderBackend::pushTransform(const Mat3& transform) {
+  ailunia_zui_command command{};
+  command.kind = AILUNIA_ZUI_COMMAND_PUSH;
+  command.opacity = 1.0F;
+  command.transform[0] = transform.m[0];
+  command.transform[1] = transform.m[1];
+  command.transform[2] = transform.m[3];
+  command.transform[3] = transform.m[4];
+  command.transform[4] = transform.m[6];
+  command.transform[5] = transform.m[7];
+  append(command);
+}
+
+void ZuiRenderBackend::popGroup() {
+  ailunia_zui_command command{};
+  command.kind = AILUNIA_ZUI_COMMAND_POP;
+  append(command);
+}
+
+void ZuiRenderBackend::closeScissor() {
+  if (!m_scissorOpen) {
+    return;
+  }
+  popGroup();
+  m_scissorOpen = false;
+}
+
+void ZuiRenderBackend::setScissor(RenderScissor scissor) {
+  closeScissor();
+  if (m_target == nullptr || scissor.width <= 0 || scissor.height <= 0) {
+    return;
+  }
+
+  const float scale = m_target->scale() > 0.0F ? m_target->scale() : 1.0F;
+  // RenderScissor uses GL's bottom-left origin in buffer pixels; zui clips use
+  // top-left logical coordinates.
+  const float bufferHeight = static_cast<float>(m_target->height());
+  const float left = static_cast<float>(scissor.x) / scale;
+  const float right = static_cast<float>(scissor.x + scissor.width) / scale;
+  const float top = (bufferHeight - static_cast<float>(scissor.y + scissor.height)) / scale;
+  const float bottom = (bufferHeight - static_cast<float>(scissor.y)) / scale;
+
+  const float x0 = std::max(0.0F, left);
+  const float y0 = std::max(0.0F, top);
+  const float x1 = std::min(logicalWidth(), right);
+  const float y1 = std::min(logicalHeight(), bottom);
+  if (x1 <= x0 || y1 <= y0) {
+    return;
+  }
+  if (x0 <= 0.0F && y0 <= 0.0F && x1 >= logicalWidth() && y1 >= logicalHeight()) {
+    return;
+  }
+
+  ailunia_zui_command command{};
+  command.kind = AILUNIA_ZUI_COMMAND_PUSH;
+  command.opacity = 1.0F;
+  command.flags = AILUNIA_ZUI_FLAG_HAS_CLIP;
+  command.transform[0] = 1.0F;
+  command.transform[3] = 1.0F;
+  command.clip = ailunia_zui_rect{x0, y0, x1 - x0, y1 - y0};
+  append(command);
+  m_scissorOpen = true;
+}
+
+void ZuiRenderBackend::disableScissor() { closeScissor(); }
+
+void ZuiRenderBackend::drawRect(
+    float surfaceWidth, float surfaceHeight, float width, float height, const RoundedRectStyle& style,
+    const Mat3& transform
+) {
+  (void)surfaceWidth;
+  (void)surfaceHeight;
+  if (m_target == nullptr || m_offscreen) {
+    return;
+  }
+
+  const bool hasFill = style.fillMode == FillMode::LinearGradient
+      || (style.fillMode == FillMode::Solid && style.fill.a > 0.0F);
+  const bool hasEdge = style.borderWidth > 0.0F && style.border.a > 0.0F;
+  if (!hasFill && !hasEdge) {
+    return;
+  }
+
+  const float insetLeft = std::max(0.0F, style.logicalInset.left);
+  const float insetTop = std::max(0.0F, style.logicalInset.top);
+  const float insetRight = std::max(0.0F, style.logicalInset.right);
+  const float insetBottom = std::max(0.0F, style.logicalInset.bottom);
+  const float bodyWidth = width - insetLeft - insetRight;
+  const float bodyHeight = height - insetTop - insetBottom;
+  if (bodyWidth <= 0.0F || bodyHeight <= 0.0F) {
+    return;
+  }
+
+  ailunia_zui_command command{};
+  command.kind = AILUNIA_ZUI_COMMAND_BOX;
+  command.tag = nextTag();
+  command.rect = ailunia_zui_rect{insetLeft, insetTop, bodyWidth, bodyHeight};
+  command.radii = ailunia_zui_radii{style.radius.tl, style.radius.tr, style.radius.br, style.radius.bl};
+  command.fill = toAbiColor(style.fill);
+  command.opacity = 1.0F;
+
+  if (style.fillMode == FillMode::LinearGradient) {
+    command.fill_kind = AILUNIA_ZUI_FILL_LINEAR;
+    command.stop_count = 4;
+    command.gradient_angle = style.gradientDirection == GradientDirection::Horizontal ? 0.0F : 90.0F;
+    for (std::size_t i = 0; i < style.gradientStops.size(); ++i) {
+      command.stop_position[i] = style.gradientStops[i].position;
+      command.stop_color[i] = toAbiColor(style.gradientStops[i].color);
+    }
+  } else {
+    command.fill_kind = AILUNIA_ZUI_FILL_SOLID;
+  }
+
+  if (hasEdge) {
+    command.flags |= AILUNIA_ZUI_FLAG_HAS_EDGE;
+    command.edge = toAbiColor(style.border);
+    command.edge_width = style.borderWidth;
+  }
+
+  pushTransform(transform);
+  append(command);
+  popGroup();
+}
+
+void ZuiRenderBackend::drawImage(const RenderImageDraw& draw) {
+  if (m_target == nullptr || m_offscreen || !draw.texture.valid()) {
+    return;
+  }
+
+  const auto picture = m_textures.picture(draw.texture, draw.tint);
+  if (!picture.has_value() || !m_target->ensureUploaded(*picture)) {
+    return;
+  }
+
+  pushTransform(draw.transform);
+
+  ailunia_zui_command command{};
+  command.kind = AILUNIA_ZUI_COMMAND_PICTURE;
+  command.tag = nextTag();
+  command.rect = ailunia_zui_rect{0.0F, 0.0F, draw.width, draw.height};
+  command.radii = ailunia_zui_radii{draw.radius, draw.radius, draw.radius, draw.radius};
+  command.opacity = draw.opacity;
+  command.fit = draw.fitMode == RenderImageFitMode::Cover
+      ? AILUNIA_ZUI_FIT_COVER
+      : (draw.fitMode == RenderImageFitMode::Contain ? AILUNIA_ZUI_FIT_CONTAIN : AILUNIA_ZUI_FIT_FILL);
+  copyKey(command.key, sizeof(command.key), picture->key);
+  append(command);
+
+  if (draw.borderWidth > 0.0F && draw.borderColor.a > 0.0F) {
+    ailunia_zui_command border{};
+    border.kind = AILUNIA_ZUI_COMMAND_BOX;
+    border.tag = nextTag();
+    border.rect = command.rect;
+    border.radii = command.radii;
+    border.opacity = 1.0F;
+    border.flags = AILUNIA_ZUI_FLAG_HAS_EDGE;
+    border.edge = toAbiColor(draw.borderColor);
+    border.edge_width = draw.borderWidth;
+    append(border);
+  }
+
+  popGroup();
+}
+
+void ZuiRenderBackend::drawGlyph(const RenderGlyphDraw& draw) {
+  if (m_target == nullptr || m_offscreen || !draw.texture.valid()) {
+    return;
+  }
+
+  const Color tint = draw.tinted ? draw.tint : kWhite;
+  const auto picture = m_textures.picture(draw.texture, tint);
+  if (!picture.has_value() || !m_target->ensureUploaded(*picture)) {
+    return;
+  }
+
+  pushTransform(draw.transform);
+  ailunia_zui_command command{};
+  command.kind = AILUNIA_ZUI_COMMAND_PICTURE;
+  command.tag = nextTag();
+  command.rect = ailunia_zui_rect{0.0F, 0.0F, draw.width, draw.height};
+  command.opacity = draw.opacity;
+  command.fit = AILUNIA_ZUI_FIT_FILL;
+  copyKey(command.key, sizeof(command.key), picture->key);
+  append(command);
+  popGroup();
+}
+
+void ZuiRenderBackend::drawSpinner(
+    float surfaceWidth, float surfaceHeight, float width, float height, const SpinnerStyle& style,
+    const Mat3& transform
+) {
+  (void)surfaceWidth;
+  (void)surfaceHeight;
+  (void)width;
+  (void)height;
+  (void)style;
+  (void)transform;
+}
+
+void ZuiRenderBackend::drawFullscreenTexture(TextureId texture, bool flipY) {
+  if (m_target == nullptr || m_offscreen || !texture.valid()) {
+    return;
+  }
+  const auto picture = m_textures.picture(texture, kWhite);
+  if (!picture.has_value() || !m_target->ensureUploaded(*picture)) {
+    return;
+  }
+
+  ailunia_zui_command command{};
+  command.kind = AILUNIA_ZUI_COMMAND_PICTURE;
+  command.tag = nextTag();
+  command.rect = ailunia_zui_rect{0.0F, 0.0F, logicalWidth(), logicalHeight()};
+  command.opacity = 1.0F;
+  command.fit = AILUNIA_ZUI_FIT_FILL;
+  if (flipY) {
+    command.flags |= AILUNIA_ZUI_FLAG_FLIP_Y;
+  }
+  copyKey(command.key, sizeof(command.key), picture->key);
+  append(command);
+}
+
+void ZuiRenderBackend::drawFullscreenTint(Color color) {
+  if (m_target == nullptr || m_offscreen || color.a <= 0.0F) {
+    return;
+  }
+  ailunia_zui_command command{};
+  command.kind = AILUNIA_ZUI_COMMAND_BOX;
+  command.tag = nextTag();
+  command.rect = ailunia_zui_rect{0.0F, 0.0F, logicalWidth(), logicalHeight()};
+  command.fill = toAbiColor(color);
+  command.opacity = 1.0F;
+  append(command);
+}
+
+void ZuiRenderBackend::drawFramebufferBlur(
+    TextureId sourceTexture, std::uint32_t width, std::uint32_t height, float directionX, float directionY, float radius
+) {
+  (void)sourceTexture;
+  (void)width;
+  (void)height;
+  (void)directionX;
+  (void)directionY;
+  (void)radius;
+}
+
+float ZuiRenderBackend::logicalWidth() const noexcept {
+  if (m_target == nullptr) {
+    return 0.0F;
+  }
+  const float scale = m_target->scale() > 0.0F ? m_target->scale() : 1.0F;
+  return static_cast<float>(m_target->width()) / scale;
+}
+
+float ZuiRenderBackend::logicalHeight() const noexcept {
+  if (m_target == nullptr) {
+    return 0.0F;
+  }
+  const float scale = m_target->scale() > 0.0F ? m_target->scale() : 1.0F;
+  return static_cast<float>(m_target->height()) / scale;
+}

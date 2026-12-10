@@ -221,20 +221,32 @@ if get_option('b_sanitize') != 'none'
   _noctalia_ui_sources += files('core/lsan_suppressions.cpp')
 endif
 
+if get_option('zui')
+  _noctalia_ui_sources += files(
+    'render/backend/zui_render_backend.cpp',
+    'render/backend/zui_texture_manager.cpp',
+  )
+endif
+
 # '.' adds both lib/ and its build directory, where the protocol headers above
-# are generated.
+# are generated. '..' is needed by the zui backend: the shim header is copied
+# to the project build root by the top-level meson.build.
 _noctalia_ui_inc = include_directories('.')
+if get_option('zui')
+  _noctalia_ui_inc = include_directories('.', '..')
+  _noctalia_ui_cpp_args += ['-DNOCTALIA_HAVE_ZUI=1']
+endif
 
 noctalia_ui_lib = static_library('noctalia-ui',
   sources: _noctalia_ui_sources + _noctalia_ui_protocol_sources + noctalia_ui_protocol_headers,
-  dependencies: _noctalia_ui_system_dependencies,
+  dependencies: _noctalia_ui_system_dependencies + zui_deps,
   include_directories: _noctalia_ui_inc,
   cpp_args: _noctalia_ui_cpp_args,
 )
 
 noctalia_ui_dep = declare_dependency(
   link_with: noctalia_ui_lib,
-  dependencies: _noctalia_ui_system_dependencies,
+  dependencies: _noctalia_ui_system_dependencies + zui_deps,
   include_directories: _noctalia_ui_inc,
   sources: noctalia_ui_protocol_headers,
 )

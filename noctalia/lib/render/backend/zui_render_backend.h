@@ -1,0 +1,116 @@
+#pragma once
+
+#include "render/backend/render_backend.h"
+#include "render/backend/zui_texture_manager.h"
+
+#include "ailunia_zui.h"
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <unordered_set>
+#include <vector>
+
+struct wl_surface;
+
+// One wl_surface -> one zui Canvas. The canvas is created lazily on the first
+// frame, after the surface has a configured size.
+class ZuiSurfaceTarget final : public RenderSurfaceTarget {
+public:
+  explicit ZuiSurfaceTarget(wl_surface* surface);
+  ~ZuiSurfaceTarget() override;
+
+  ZuiSurfaceTarget(const ZuiSurfaceTarget&) = delete;
+  ZuiSurfaceTarget& operator=(const ZuiSurfaceTarget&) = delete;
+
+  void resize(std::uint32_t bufferWidth, std::uint32_t bufferHeight) override;
+  void destroy() override;
+  bool isReady() const noexcept override;
+
+  [[nodiscard]] bool ensure(std::uint32_t bufferWidth, std::uint32_t bufferHeight, float scale);
+  [[nodiscard]] bool ensureUploaded(const ZuiPicture& picture);
+  [[nodiscard]] ailunia_zui* handle() const noexcept { return m_handle; }
+  [[nodiscard]] std::uint32_t width() const noexcept { return m_width; }
+  [[nodiscard]] std::uint32_t height() const noexcept { return m_height; }
+  [[nodiscard]] float scale() const noexcept { return m_scale; }
+
+private:
+  wl_surface* m_wlSurface = nullptr;
+  ailunia_zui* m_handle = nullptr;
+  std::uint32_t m_width = 0;
+  std::uint32_t m_height = 0;
+  float m_scale = 1.0F;
+  bool m_createFailedLogged = false;
+  std::unordered_set<std::string> m_uploaded;
+};
+
+// M1 zui backend. Rectangles, gradients, pictures and transformed glyph quads
+// go through the C ABI as one command array per frame. Offscreen framebuffers,
+// blur and custom GL programs are not supported yet; those nodes are skipped.
+class ZuiRenderBackend final : public RenderBackend {
+public:
+  ZuiRenderBackend() = default;
+  ~ZuiRenderBackend() override;
+
+  ZuiRenderBackend(const ZuiRenderBackend&) = delete;
+  ZuiRenderBackend& operator=(const ZuiRenderBackend&) = delete;
+
+  void initialize(GlSharedContext& shared) override;
+  void cleanup() override;
+
+  bool makeCurrent(RenderTarget& target) override;
+  bool makeCurrentNoSurface() override;
+  bool beginFrame(RenderTarget& target) override;
+  void endFrame(RenderTarget& target) override;
+  RenderGraphicsResetStatus graphicsResetStatus() override;
+  void invalidateGpuResources() override;
+  void abandonAfterGraphicsReset() noexcept override;
+
+  [[nodiscard]] std::unique_ptr<RenderSurfaceTarget> createSurfaceTarget(wl_surface* surface) override;
+  [[nodiscard]] std::unique_ptr<RenderFramebuffer>
+  createFramebuffer(std::uint32_t width, std::uint32_t height) override;
+  void bindFramebuffer(const RenderFramebuffer& framebuffer) override;
+  void bindDefaultFramebuffer() override;
+  void setViewport(std::uint32_t width, std::uint32_t height) override;
+  void clear(Color color) override;
+  void setBlendMode(RenderBlendMode mode) override;
+  int maxTextureSize() override;
+  void setScissor(RenderScissor scissor) override;
+  void disableScissor() override;
+  void drawRect(
+      float surfaceWidth, float surfaceHeight, float width, float height, const RoundedRectStyle& style,
+      const Mat3& transform
+  ) override;
+  void drawImage(const RenderImageDraw& draw) override;
+  void drawGlyph(const RenderGlyphDraw& draw) override;
+  void drawSpinner(
+      float surfaceWidth, float surfaceHeight, float width, float height, const SpinnerStyle& style,
+      const Mat3& transform
+  ) override;
+  void drawFullscreenTexture(TextureId texture, bool flipY) override;
+  void drawFullscreenTint(Color color) override;
+  void drawFramebufferBlur(
+      TextureId sourceTexture, std::uint32_t width, std::uint32_t height, float directionX, float directionY,
+      float radius
+  ) override;
+
+  TextureManager& textureManager() override { return m_textures; }
+
+private:
+  void append(const ailunia_zui_command& command);
+  void pushTransform(const Mat3& transform);
+  void popGroup();
+  void closeScissor();
+  [[nodiscard]] std::uint32_t nextTag() noexcept { return m_nextTag++; }
+  [[nodiscard]] float logicalWidth() const noexcept;
+  [[nodiscard]] float logicalHeight() const noexcept;
+
+  ZuiTextureManager m_textures;
+  ZuiSurfaceTarget* m_target = nullptr;
+  std::vector<ailunia_zui_command> m_commands;
+  std::uint32_t m_nextTag = 1;
+  bool m_scissorOpen = false;
+  bool m_offscreen = false;
+  Color m_background = rgba(0.0F, 0.0F, 0.0F, 0.0F);
+  bool m_submitErrorLogged = false;
+};

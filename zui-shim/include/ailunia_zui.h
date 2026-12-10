@@ -20,7 +20,7 @@
 extern "C" {
 #endif
 
-#define AILUNIA_ZUI_ABI_VERSION 1u
+#define AILUNIA_ZUI_ABI_VERSION 2u
 
 #define AILUNIA_ZUI_OK 0
 #define AILUNIA_ZUI_ERROR_UNAVAILABLE 1
@@ -41,6 +41,16 @@ extern "C" {
 /* Command flags. */
 #define AILUNIA_ZUI_FLAG_HAS_CLIP 1u
 #define AILUNIA_ZUI_FLAG_HAS_EDGE 2u
+#define AILUNIA_ZUI_FLAG_FLIP_Y 4u
+
+/* Fill kinds for BOX. */
+#define AILUNIA_ZUI_FILL_SOLID 0u
+#define AILUNIA_ZUI_FILL_LINEAR 1u
+
+/* Picture fit modes. */
+#define AILUNIA_ZUI_FIT_FILL 0u
+#define AILUNIA_ZUI_FIT_COVER 1u
+#define AILUNIA_ZUI_FIT_CONTAIN 2u
 
 typedef struct ailunia_zui ailunia_zui;
 
@@ -105,7 +115,14 @@ typedef struct ailunia_zui_command {
   ailunia_zui_rect clip; /* PUSH: clip rectangle when FLAG_HAS_CLIP */
   float clip_radius;
   uint32_t flags;
-  uint32_t reserved[4];
+  uint32_t fill_kind; /* BOX: SOLID or LINEAR */
+  uint32_t stop_count; /* BOX gradient: 2..4 */
+  float gradient_angle;
+  float stop_position[4];
+  ailunia_zui_color stop_color[4];
+  uint32_t fit; /* PICTURE: FILL/COVER/CONTAIN */
+  char key[40]; /* PICTURE: NUL-terminated zui picture key */
+  uint32_t reserved[2];
 } ailunia_zui_command;
 
 const char* ailunia_zui_version(void);
@@ -119,6 +136,19 @@ ailunia_zui* ailunia_zui_create(
 void ailunia_zui_destroy(ailunia_zui* self);
 
 int32_t ailunia_zui_resize(ailunia_zui* self, ailunia_zui_size size);
+
+/*
+ * Uploads (or replaces) a premultiplied RGBA8 picture under `key`. The key is
+ * copied; `pixels` only has to stay valid for the duration of the call. The
+ * upload may be deferred by zui across frames (see ailunia_zui_frame.more).
+ */
+int32_t ailunia_zui_picture(
+    ailunia_zui* self, const char* key, uint32_t width, uint32_t height, const uint8_t* pixels);
+
+void ailunia_zui_picture_drop(ailunia_zui* self, const char* key);
+
+/* 1 if the picture is present in the canvas atlas, 0 if it is missing. */
+int32_t ailunia_zui_picture_present(ailunia_zui* self, const char* key);
 
 /*
  * Builds the frame from `commands`, presents it, and fills out_frame.
