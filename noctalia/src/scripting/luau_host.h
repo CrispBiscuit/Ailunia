@@ -216,6 +216,11 @@ public:
   // means the Luau code itself ran long.
   bool budgetDeadlineCrossed() const noexcept;
   void recordBudgetCrossing(std::string_view binding, std::string_view detail);
+  // Native bindings (JSON, file IO) run off the Luau instruction budget. Give
+  // the time they consumed back so plugin code is not billed for native work.
+  void extendCallBudget(std::chrono::nanoseconds elapsed) noexcept;
+  [[nodiscard]] bool budgetActive() const noexcept { return m_budgetActive; }
+  void setBudgetActive(bool active) noexcept { m_budgetActive = active; }
   void scriptLog(std::string message);
   // Request the runtime tick rate (how often update() fires). A runtime concern, so
   // it lives on noctalia.* and works for every entry type, including headless services.

@@ -1238,6 +1238,39 @@ namespace {
     bool m_armed;
   };
 
+  // Suspends the instruction budget while a native binding runs (JSON decode
+  // pushes thousands of tables and would otherwise trip the interrupt hook),
+  // then credits the elapsed CPU time back so only script work is metered.
+  class BudgetSuspendScope {
+  public:
+    explicit BudgetSuspendScope(LuauHost* host)
+        : m_host(host), m_wasActive(host != nullptr && host->budgetActive()), m_start(threadCpuTime()) {
+      if (m_wasActive) {
+        m_host->setBudgetActive(false);
+      }
+    }
+
+    ~BudgetSuspendScope() {
+      if (m_host == nullptr) {
+        return;
+      }
+      m_host->extendCallBudget(threadCpuTime() - m_start);
+      if (m_wasActive) {
+        m_host->setBudgetActive(true);
+      }
+    }
+
+    BudgetSuspendScope(const BudgetSuspendScope&) = delete;
+    BudgetSuspendScope& operator=(const BudgetSuspendScope&) = delete;
+    BudgetSuspendScope(BudgetSuspendScope&&) = delete;
+    BudgetSuspendScope& operator=(BudgetSuspendScope&&) = delete;
+
+  private:
+    LuauHost* m_host;
+    bool m_wasActive;
+    std::chrono::nanoseconds m_start;
+  };
+
   int luau_sound_load(lua_State* L) {
     size_t nameLen = 0;
     const char* name = luaL_checklstring(L, 1, &nameLen);
@@ -2433,6 +2466,7 @@ namespace {
     size_t len = 0;
     const char* str = luaL_checklstring(L, 1, &len);
     const BudgetCrossingScope budgetScope(hostForState(L), "json.decode", {});
+    const BudgetSuspendScope suspendBudget(hostForState(L));
     try {
       jsonToLua(L, nlohmann::json::parse(str, str + len));
       return 1;
@@ -2447,6 +2481,7 @@ namespace {
     const nlohmann::json value = lua_gettop(L) >= 1 ? luaToJson(L, 1) : nlohmann::json(nullptr);
     const bool pretty = lua_toboolean(L, 2) != 0;
     const BudgetCrossingScope budgetScope(hostForState(L), "json.encode", {});
+    const BudgetSuspendScope suspendBudget(hostForState(L));
     try {
       const std::string out = value.dump(pretty ? 2 : -1);
       lua_pushlstring(L, out.data(), out.size());
@@ -3646,6 +3681,12 @@ bool LuauHost::callAsyncProcessMatchCallback(int callbackRef, bool matched, std:
 }
 
 bool LuauHost::budgetDeadlineCrossed() const noexcept { return m_budgetActive && threadCpuTime() > m_callCpuDeadline; }
+
+void LuauHost::extendCallBudget(std::chrono::nanoseconds elapsed) noexcept {
+  if (elapsed > std::chrono::nanoseconds::zero()) {
+    m_callCpuDeadline += elapsed;
+  }
+}
 
 void LuauHost::recordBudgetCrossing(std::string_view binding, std::string_view detail) {
   if (!m_budgetCrossedIn.empty()) {

@@ -576,7 +576,10 @@ namespace scripting {
       event.fileOk = ok;
       event.fileData = std::move(data);
       event.fileError = std::move(error);
-      event.budget = kCallBudget;
+      // Big JSON documents take proportionally longer to decode and turn into
+      // Lua tables; bill the callback for its input instead of a flat budget.
+      const auto extraMs = std::min<std::size_t>(1000, event.fileData.size() / 512);
+      event.budget = kCallBudget + std::chrono::milliseconds(extraMs);
       enqueue(std::move(event));
     }
 

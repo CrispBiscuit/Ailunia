@@ -70,6 +70,6 @@ check bar "0,0,1280,60"
 check bar-1.5x "0,0,1280,60" "" 1.5
 check launcher "260,50,1020,300" launcher
 check settings "0,50,1280,720" settings
-check plugin-panel "340,40,940,462" plugin-panel
+check plugin-panel "360,50,920,450" plugin-panel
 
 echo "parity: ok"

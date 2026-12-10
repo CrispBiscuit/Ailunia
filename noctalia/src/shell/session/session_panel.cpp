@@ -276,13 +276,27 @@ void SessionPanel::onPanelCardOpacityChanged(float opacity) {
   }
 }
 
-void SessionPanel::onOpen(std::string_view /*context*/) {
+void SessionPanel::onOpen(std::string_view context) {
   m_selectedIndex.reset();
   m_pendingCountdown.reset();
   m_actionQueued = false;
   hideCountdownOverlays();
   restoreEntryBadges();
   updateSelectionVisuals();
+
+  // `panel-open session <action>` arms that action's countdown immediately,
+  // which also gives the headless harness a deterministic ring to capture.
+  if (!context.empty()) {
+    for (std::size_t i = 0; i < m_visibleEntries.size(); ++i) {
+      const auto& cfg = m_visibleEntries[i];
+      const bool matchesAction = cfg.action == context;
+      const bool matchesLabel = cfg.label.has_value() && *cfg.label == context;
+      if (matchesAction || matchesLabel) {
+        armEntry(i);
+        break;
+      }
+    }
+  }
 }
 
 void SessionPanel::armEntry(std::size_t index) {

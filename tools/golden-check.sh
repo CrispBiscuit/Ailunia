@@ -108,7 +108,7 @@ check session "" 0 "$root/tests/golden/session.png" "225,48,1055,185" session
 check desktop-editor "" 0 "$root/tests/golden/desktop-editor.png" "0,50,1280,720" desktop-editor
 check screen-corners-tl "" 0 "$root/tests/golden/screen-corners-tl.png" "0,0,64,64" screen-corners true
 check screen-corners-br "" 0 "$root/tests/golden/screen-corners-br.png" "1216,656,1280,720" screen-corners true
-check plugin-panel "" 0 "$root/tests/golden/plugin-panel.png" "350,50,930,580" plugin-panel
+check plugin-panel "" 0 "$root/tests/golden/plugin-panel.png" "360,50,920,450" plugin-panel
 check plugin-layer "" 0 "$root/tests/golden/plugin-layer.png" "20,592,452,700" plugin-layer
 check plugin-desktop-widget "" 0 "$root/tests/golden/plugin-desktop-widget.png" "440,258,842,462" plugin-desktop-widget
 

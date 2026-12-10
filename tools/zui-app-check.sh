@@ -24,6 +24,9 @@ if [ -d "$plugin_src" ]; then
   cp -a "$plugin_src" "$config_home/noctalia/local-plugins/"
 fi
 cp -a "$root/tests/fixtures/plugins/ailunia-fixture" "$config_home/noctalia/local-plugins/"
+if [ -n "${AILUNIA_PLUGIN_PATH:-}" ]; then
+  cp -a "$AILUNIA_PLUGIN_PATH" "$config_home/noctalia/local-plugins/"
+fi
 export XDG_RUNTIME_DIR="$run"
 printf '[general]\nshow_cheatsheet = false\n\n[output.HEADLESS-1]\nfocus_at_startup = true\n' > "$run/umbriel.toml"
 if [ -n "${AILUNIA_SCALE:-}" ]; then
@@ -113,6 +116,16 @@ case "${AILUNIA_SURFACE:-}" in
   plugin-panel|plugin-layer)
     plugins_enabled='["local/liuguang", "local/ailunia-fixture"]'
     ;;
+  plugin-custom)
+    if [ -n "${AILUNIA_PLUGIN_ID:-}" ]; then
+      plugins_enabled="[\"$AILUNIA_PLUGIN_ID\"]"
+    fi
+    ;;
+  plugin-bar)
+    if [ -n "${AILUNIA_PLUGIN_ID:-}" ]; then
+      plugins_enabled="[\"$AILUNIA_PLUGIN_ID\"]"
+    fi
+    ;;
   plugin-desktop-widget)
     plugins_enabled='["local/liuguang", "local/ailunia-fixture"]'
     desktop_widgets_enabled=true
@@ -131,6 +144,13 @@ sed -i -e "s/__SETUP_WIZARD__/${AILUNIA_SETUP_WIZARD:-false}/" \
   -e "s|__PLUGIN_SOURCE__|$config_home/noctalia/local-plugins|" \
   -e "s|__PLUGINS_ENABLED__|$plugins_enabled|" \
   "$config_home/noctalia/config.toml"
+if [ "${AILUNIA_SURFACE:-}" = "session-countdown" ]; then
+  cat >>"$config_home/noctalia/config.toml" <<'EOF'
+
+[shell.session]
+actions = [{ action = "command", command = "true", label = "Countdown", countdown_seconds = 60 }]
+EOF
+fi
 
 WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=gles2 WLR_LIBINPUT_NO_DEVICES=1 LIBSEAT_BACKEND=noop \
   umbriel -c "$run/umbriel.toml" >"$run/umbriel.log" 2>&1 &
@@ -229,6 +249,10 @@ case "${AILUNIA_SURFACE:-}" in
     ipc panel-open session
     sleep 1
     ;;
+  session-countdown)
+    ipc panel-open session command
+    sleep 1
+    ;;
   desktop-editor)
     ipc desktop-widgets-edit
     sleep 1
@@ -240,6 +264,14 @@ case "${AILUNIA_SURFACE:-}" in
     sleep 5
     ipc panel-open local/ailunia-fixture:panel
     sleep 2
+    ;;
+  plugin-custom)
+    sleep 5
+    ipc panel-open "${AILUNIA_PLUGIN_PANEL:?AILUNIA_PLUGIN_PANEL is required}"
+    sleep 2
+    ;;
+  plugin-bar)
+    sleep 5
     ;;
   plugin-layer)
     sleep 5
