@@ -44,7 +44,11 @@ while IFS=$'\t' read -r kind id plugin path; do
       envs=("AILUNIA_SURFACE=plugin-desktop-widget" "AILUNIA_DESKTOP_WIDGET_TYPE=$id")
       ;;
     layer)
-      envs=("AILUNIA_SURFACE=plugin-layer")
+      if [ "$id" = "noctalia/screen_recorder:overlay" ]; then
+        envs=("AILUNIA_SURFACE=screen-recorder-overlay")
+      else
+        envs=("AILUNIA_SURFACE=plugin-layer")
+      fi
       ;;
     *)
       skip=$((skip + 1))
@@ -81,7 +85,7 @@ while IFS=$'\t' read -r kind id plugin path; do
 
   cp "$run/shot.png" "$base/$name.png"
   ok=$((ok + 1))
-  if [ "$kind" = "layer" ]; then
+  if [ "$kind" = "layer" ] && [ "$id" != "noctalia/screen_recorder:overlay" ]; then
     echo "plugin: $id ok (layer is conditional; checked load only)"
   else
     echo "plugin: $id ok"

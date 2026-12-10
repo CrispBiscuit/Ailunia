@@ -10,7 +10,7 @@
 | M1 | 完成 | `docs/10-m1.md`：真实 bar/向导、共享 Atlas、glyph atlas、内存对照 |
 | M2 | 完成第一版 | `docs/11-m2.md`：离屏/缓存层、锁屏模糊壁纸、1.5x 缩放、三面 golden |
 | M3 | 完成（有 1 项受限） | `docs/12-m3.md`：17 个 golden 检查；插件层/桌面组件/GL 节点回退已接通 |
-| M4 | 完成第一版 | `docs/13-m4.md`：`parity-check.sh --gate` 7 个面全部 ≤3%（最差 1.16%，锁屏过渡） |
+| M4 | 完成第一版 | `docs/13-m4.md`：`parity-check.sh --gate` 8 个面全部 ≤3%（最差 1.16%，锁屏过渡） |
 | M5 | 完成第一版 | `docs/14-m5.md`：13 个插件、26 个 entry（10 panel/13 bar/2 desktop/1 layer）全绿 |
 
 ## 总量

@@ -43,6 +43,12 @@ check() {
         "AILUNIA_LOCK_DISABLE_SCREENCOPY=1"
       )
     fi
+    if [ "$surface" = "screen-recorder-overlay" ]; then
+      args+=(
+        "AILUNIA_PLUGIN_ID=noctalia/screen_recorder"
+        "AILUNIA_PLUGIN_PATH=$HOME/.local/state/noctalia/plugins/materialized/official/screen_recorder"
+      )
+    fi
     if [ -n "$scale" ]; then
       args+=("AILUNIA_SCALE=$scale")
     fi
@@ -85,5 +91,6 @@ check settings "0,50,1280,720" settings
 check plugin-panel "360,50,920,450" plugin-panel
 check plugin-wallpaper-mask "360,150,920,570" plugin-wallpaper-mask
 check lockscreen-transition "280,120,1000,620" lockscreen-transition
+check screen-recorder-overlay "260,100,1020,640" screen-recorder-overlay
 
 echo "parity: ok"

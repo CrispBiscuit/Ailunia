@@ -28,6 +28,19 @@ if [ -n "${AILUNIA_PLUGIN_PATH:-}" ]; then
   cp -a "$AILUNIA_PLUGIN_PATH" "$config_home/noctalia/local-plugins/"
 fi
 export XDG_RUNTIME_DIR="$run"
+if [ "${AILUNIA_SURFACE:-}" = "screen-recorder-overlay" ]; then
+  mkdir -p "$run/bin"
+  cat >"$run/bin/slurp" <<'EOF'
+#!/bin/sh
+printf '640x360+320+180'
+EOF
+  cat >"$run/bin/gpu-screen-recorder" <<'EOF'
+#!/bin/sh
+sleep 600
+EOF
+  chmod +x "$run/bin/slurp" "$run/bin/gpu-screen-recorder"
+  export PATH="$run/bin:$PATH"
+fi
 if [ -n "${AILUNIA_LOCK_TRANSITION_PROGRESS:-}" ]; then
   export NOCTALIA_LOCK_TRANSITION_PROGRESS="$AILUNIA_LOCK_TRANSITION_PROGRESS"
 fi
@@ -133,6 +146,9 @@ case "${AILUNIA_SURFACE:-}" in
     if [ -n "${AILUNIA_PLUGIN_ID:-}" ]; then
       plugins_enabled="[\"$AILUNIA_PLUGIN_ID\"]"
     fi
+    ;;
+  screen-recorder-overlay)
+    plugins_enabled='["noctalia/screen_recorder"]'
     ;;
   plugin-bar)
     if [ -n "${AILUNIA_PLUGIN_ID:-}" ]; then
@@ -298,6 +314,11 @@ case "${AILUNIA_SURFACE:-}" in
     ;;
   plugin-layer)
     sleep 5
+    ;;
+  screen-recorder-overlay)
+    sleep 3
+    ipc plugin noctalia/screen_recorder:service all start region
+    sleep 3
     ;;
   plugin-desktop-widget)
     sleep 5

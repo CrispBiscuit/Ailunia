@@ -122,5 +122,6 @@ check plugin-panel "" 0 "$root/tests/golden/plugin-panel.png" "360,50,920,450" p
 check plugin-layer "" 0 "$root/tests/golden/plugin-layer.png" "20,592,452,700" plugin-layer
 check plugin-desktop-widget "" 0 "$root/tests/golden/plugin-desktop-widget.png" "440,258,842,462" plugin-desktop-widget
 check plugin-wallpaper-mask "" 0 "$root/tests/golden/plugin-wallpaper-mask.png" "360,150,920,570" plugin-wallpaper-mask
+check screen-recorder-overlay "" 0 "$root/tests/golden/screen-recorder-overlay.png" "260,100,1020,640" screen-recorder-overlay
 
 echo "golden: ok"
