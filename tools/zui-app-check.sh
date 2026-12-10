@@ -16,7 +16,8 @@ fi
 
 fusermount -u "$run/gvfs" 2>/dev/null || true
 rm -rf "$run" 2>/dev/null || { sleep 1; rm -rf "$run" 2>/dev/null || true; }
-mkdir -p "$run" "$config_home/noctalia" "$state_home"
+mkdir -p "$run/wallpapers" "$config_home/noctalia" "$state_home"
+cp "$root/noctalia/assets/noctalia-wallpaper.png" "$run/wallpapers/ailunia.png"
 export XDG_RUNTIME_DIR="$run"
 printf '[general]\nshow_cheatsheet = false\n\n[output.HEADLESS-1]\nfocus_at_startup = true\n' > "$run/umbriel.toml"
 if [ -n "${AILUNIA_SCALE:-}" ]; then
@@ -29,6 +30,11 @@ telemetry_enabled = false
 offline_mode = true
 polkit_agent = false
 clipboard_enabled = true
+
+[wallpaper]
+directory = "__WALLPAPER_DIR__"
+enabled = true
+fill_mode = "crop"
 
 [wallpaper.default]
 path = "__WALLPAPER__"
@@ -71,6 +77,7 @@ fi
 sed -i -e "s/__SETUP_WIZARD__/${AILUNIA_SETUP_WIZARD:-false}/" \
   -e "s|__BAR_CENTER__|$bar_center|" -e "s|__BAR_END__|$bar_end|" \
   -e "s|__WALLPAPER__|${AILUNIA_WALLPAPER:-$root/noctalia/assets/noctalia-wallpaper.png}|" \
+  -e "s|__WALLPAPER_DIR__|$run/wallpapers|" \
   -e "s|__LOCK_WALLPAPER__|${AILUNIA_LOCK_WALLPAPER:-${AILUNIA_WALLPAPER:-$root/noctalia/assets/noctalia-wallpaper.png}}|" \
   -e "s/__BACKDROP__/${AILUNIA_BACKDROP:-false}/" \
   "$config_home/noctalia/config.toml"
@@ -162,6 +169,14 @@ case "${AILUNIA_SURFACE:-}" in
   clipboard)
     ipc clipboard-copy "Ailunia M3 clipboard"
     ipc panel-open clipboard
+    sleep 1
+    ;;
+  wallpaper)
+    ipc panel-open wallpaper
+    sleep 1
+    ;;
+  session)
+    ipc panel-open session
     sleep 1
     ;;
 esac
