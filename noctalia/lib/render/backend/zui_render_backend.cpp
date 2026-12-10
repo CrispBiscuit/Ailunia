@@ -7,12 +7,18 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <wayland-client.h>
 
 namespace {
 
   constexpr Logger kLog("zui");
   constexpr Color kWhite = rgba(1.0F, 1.0F, 1.0F, 1.0F);
+
+  bool traceLayers() {
+    static const bool enabled = std::getenv("NOCTALIA_ZUI_LAYER_TRACE") != nullptr;
+    return enabled;
+  }
 
   void copyKey(char* destination, std::size_t size, const std::string& key) {
     const std::size_t length = std::min(key.size(), size - 1U);
@@ -26,17 +32,32 @@ namespace {
 
   class ZuiFramebuffer final : public RenderFramebuffer {
   public:
-    ZuiFramebuffer(std::uint32_t width, std::uint32_t height) : m_width(width), m_height(height) {}
+    ZuiFramebuffer(
+        std::uint32_t width, std::uint32_t height, TextureId texture, std::function<void()> destroy
+    )
+        : m_width(width), m_height(height), m_texture(texture), m_destroy(std::move(destroy)) {}
 
-    bool valid() const noexcept override { return false; }
-    TextureId colorTexture() const noexcept override { return {}; }
+    ~ZuiFramebuffer() override { abandon(); }
+
+    bool valid() const noexcept override { return m_valid; }
+    TextureId colorTexture() const noexcept override { return m_valid ? m_texture : TextureId{}; }
     std::uint32_t width() const noexcept override { return m_width; }
     std::uint32_t height() const noexcept override { return m_height; }
-    void abandon() noexcept override {}
+
+    void abandon() noexcept override {
+      if (m_destroy) {
+        m_destroy();
+        m_destroy = nullptr;
+      }
+      m_valid = false;
+    }
 
   private:
     std::uint32_t m_width = 0;
     std::uint32_t m_height = 0;
+    TextureId m_texture;
+    std::function<void()> m_destroy;
+    bool m_valid = true;
   };
 
 } // namespace
@@ -147,12 +168,23 @@ void ZuiRenderBackend::cleanup() {
   m_commands.clear();
   m_quads.clear();
   m_glyphPages.clear();
+  m_layers.clear();
+  m_recordingLayer = 0;
   m_target = nullptr;
   m_scissorOpen = false;
-  m_offscreen = false;
 }
 
-bool ZuiRenderBackend::makeCurrent(RenderTarget& target) { return target.surfaceTarget() != nullptr; }
+bool ZuiRenderBackend::makeCurrent(RenderTarget& target) {
+  auto* surface = dynamic_cast<ZuiSurfaceTarget*>(target.surfaceTarget());
+  if (surface == nullptr) {
+    return false;
+  }
+  if (!surface->ensure(target.bufferWidth(), target.bufferHeight(), target.contentScale())) {
+    return false;
+  }
+  m_target = surface;
+  return true;
+}
 
 bool ZuiRenderBackend::makeCurrentNoSurface() { return true; }
 
@@ -170,7 +202,7 @@ bool ZuiRenderBackend::beginFrame(RenderTarget& target) {
   m_quads.clear();
   m_nextTag = 1;
   m_scissorOpen = false;
-  m_offscreen = false;
+  m_recordingLayer = 0;
   m_background = rgba(0.0F, 0.0F, 0.0F, 0.0F);
   return true;
 }
@@ -224,15 +256,53 @@ std::unique_ptr<RenderSurfaceTarget> ZuiRenderBackend::createSurfaceTarget(wl_su
 
 std::unique_ptr<RenderFramebuffer>
 ZuiRenderBackend::createFramebuffer(std::uint32_t width, std::uint32_t height) {
-  return std::make_unique<ZuiFramebuffer>(width, height);
+  if (width == 0 || height == 0) {
+    return std::make_unique<ZuiFramebuffer>(width, height, TextureId{}, [] {});
+  }
+  const std::uint32_t id = m_nextLayerId++;
+  Layer layer;
+  layer.id = id;
+  layer.texture = TextureId{0x80000000U | id};
+  layer.width = static_cast<int>(width);
+  layer.height = static_cast<int>(height);
+  m_layers.emplace(id, std::move(layer));
+  return std::make_unique<ZuiFramebuffer>(width, height, TextureId{0x80000000U | id}, [this, id] {
+    destroyLayer(id);
+  });
 }
 
 void ZuiRenderBackend::bindFramebuffer(const RenderFramebuffer& framebuffer) {
-  (void)framebuffer;
-  m_offscreen = true;
+  closeScissor();
+  m_recordingLayer = 0;
+  if (!framebuffer.valid()) {
+    return;
+  }
+  const std::uint32_t id = framebuffer.colorTexture().value() & 0x7FFFFFFFU;
+  auto found = m_layers.find(id);
+  if (found == m_layers.end()) {
+    return;
+  }
+  Layer& layer = found->second;
+  if (m_recordingLayer != id) {
+    layer.commands.clear();
+    layer.quads.clear();
+    layer.background = rgba(0.0F, 0.0F, 0.0F, 0.0F);
+    layer.blur = 0.0F;
+    layer.recording = true;
+    if (traceLayers()) {
+      kLog.info("layer {} record {}x{}", id, layer.width, layer.height);
+    }
+  }
+  m_recordingLayer = id;
 }
 
-void ZuiRenderBackend::bindDefaultFramebuffer() { m_offscreen = false; }
+void ZuiRenderBackend::bindDefaultFramebuffer() {
+  closeScissor();
+  if (Layer* layer = currentLayer()) {
+    layer->recording = false;
+  }
+  m_recordingLayer = 0;
+}
 
 void ZuiRenderBackend::setViewport(std::uint32_t width, std::uint32_t height) {
   (void)width;
@@ -240,7 +310,11 @@ void ZuiRenderBackend::setViewport(std::uint32_t width, std::uint32_t height) {
 }
 
 void ZuiRenderBackend::clear(Color color) {
-  if (m_offscreen) {
+  if (Layer* layer = currentLayer()) {
+    if (traceLayers()) {
+      kLog.info("layer {} clear a={:.2F}", layer->id, color.a);
+    }
+    layer->background = color;
     return;
   }
   m_background = color;
@@ -250,7 +324,52 @@ void ZuiRenderBackend::setBlendMode(RenderBlendMode mode) { (void)mode; }
 
 int ZuiRenderBackend::maxTextureSize() { return 4096; }
 
-void ZuiRenderBackend::append(const ailunia_zui_command& command) { m_commands.push_back(command); }
+ZuiRenderBackend::Layer* ZuiRenderBackend::currentLayer() {
+  if (m_recordingLayer == 0) {
+    return nullptr;
+  }
+  auto found = m_layers.find(m_recordingLayer);
+  return found == m_layers.end() ? nullptr : &found->second;
+}
+
+ZuiRenderBackend::Layer* ZuiRenderBackend::layerForTexture(TextureId texture) {
+  if ((texture.value() & 0x80000000U) == 0) {
+    return nullptr;
+  }
+  auto found = m_layers.find(texture.value() & 0x7FFFFFFFU);
+  return found == m_layers.end() ? nullptr : &found->second;
+}
+
+void ZuiRenderBackend::destroyLayer(std::uint32_t id) {
+  if (m_recordingLayer == id) {
+    m_recordingLayer = 0;
+  }
+  m_layers.erase(id);
+}
+
+void ZuiRenderBackend::append(const ailunia_zui_command& command) {
+  if (Layer* layer = currentLayer()) {
+    layer->commands.push_back(command);
+    return;
+  }
+  m_commands.push_back(command);
+}
+
+void ZuiRenderBackend::appendQuad(const ailunia_zui_quad& quad) {
+  if (Layer* layer = currentLayer()) {
+    layer->quads.push_back(quad);
+    return;
+  }
+  m_quads.push_back(quad);
+}
+
+std::uint32_t ZuiRenderBackend::currentQuadCount() const {
+  if (m_recordingLayer == 0) {
+    return static_cast<std::uint32_t>(m_quads.size());
+  }
+  auto found = m_layers.find(m_recordingLayer);
+  return found == m_layers.end() ? 0 : static_cast<std::uint32_t>(found->second.quads.size());
+}
 
 void ZuiRenderBackend::pushTransform(const Mat3& transform) {
   ailunia_zui_command command{};
@@ -285,10 +404,12 @@ void ZuiRenderBackend::setScissor(RenderScissor scissor) {
     return;
   }
 
-  const float scale = m_target->scale() > 0.0F ? m_target->scale() : 1.0F;
+  const float scale = m_recordingLayer != 0 ? 1.0F : (m_target->scale() > 0.0F ? m_target->scale() : 1.0F);
   // RenderScissor uses GL's bottom-left origin in buffer pixels; zui clips use
   // top-left logical coordinates.
-  const float bufferHeight = static_cast<float>(m_target->height());
+  const float bufferHeight = m_recordingLayer != 0 && currentLayer() != nullptr
+      ? static_cast<float>(currentLayer()->height)
+      : static_cast<float>(m_target->height());
   const float left = static_cast<float>(scissor.x) / scale;
   const float right = static_cast<float>(scissor.x + scissor.width) / scale;
   const float top = (bufferHeight - static_cast<float>(scissor.y + scissor.height)) / scale;
@@ -324,7 +445,7 @@ void ZuiRenderBackend::drawRect(
 ) {
   (void)surfaceWidth;
   (void)surfaceHeight;
-  if (m_target == nullptr || m_offscreen) {
+  if (m_target == nullptr) {
     return;
   }
 
@@ -377,12 +498,29 @@ void ZuiRenderBackend::drawRect(
 }
 
 void ZuiRenderBackend::drawImage(const RenderImageDraw& draw) {
-  if (m_target == nullptr || m_offscreen || !draw.texture.valid()) {
+  if (m_target == nullptr || !draw.texture.valid()) {
+    if (traceLayers() && m_recordingLayer != 0) {
+      kLog.info("layer drawImage early tex={} target={}", draw.texture.value(), m_target != nullptr);
+    }
+    return;
+  }
+  if (Layer* layer = layerForTexture(draw.texture); layer != nullptr && layer->id != m_recordingLayer) {
+    if (traceLayers()) {
+      kLog.info("drawImage layer texture={} id={} recording={}", draw.texture.value(), layer->id, m_recordingLayer);
+    }
+    const Mat3 scale = Mat3::scale(
+        draw.width / static_cast<float>(std::max(1, layer->width)),
+        draw.height / static_cast<float>(std::max(1, layer->height))
+    );
+    replayLayer(*layer, draw.transform * scale, draw.opacity, false);
     return;
   }
 
   const auto picture = m_textures.picture(draw.texture, draw.tint);
   if (!picture.has_value() || !m_target->ensureUploaded(*picture)) {
+    if (traceLayers() && m_recordingLayer != 0) {
+      kLog.info("layer drawImage picture missing tex={}", draw.texture.value());
+    }
     return;
   }
 
@@ -417,7 +555,7 @@ void ZuiRenderBackend::drawImage(const RenderImageDraw& draw) {
 }
 
 void ZuiRenderBackend::drawGlyph(const RenderGlyphDraw& draw) {
-  if (m_target == nullptr || m_offscreen || !draw.texture.valid()) {
+  if (m_target == nullptr || !draw.texture.valid()) {
     return;
   }
 
@@ -452,7 +590,17 @@ void ZuiRenderBackend::drawSpinner(
 }
 
 void ZuiRenderBackend::drawFullscreenTexture(TextureId texture, bool flipY) {
-  if (m_target == nullptr || m_offscreen || !texture.valid()) {
+  if (m_target == nullptr || !texture.valid()) {
+    return;
+  }
+  if (Layer* layer = layerForTexture(texture); layer != nullptr && layer->id != m_recordingLayer) {
+    const float width = logicalWidth() > 0.0F ? logicalWidth() : static_cast<float>(layer->width);
+    const float height = logicalHeight() > 0.0F ? logicalHeight() : static_cast<float>(layer->height);
+    replayLayer(
+        *layer, Mat3::scale(width / static_cast<float>(std::max(1, layer->width)),
+                            height / static_cast<float>(std::max(1, layer->height))),
+        1.0F, flipY
+    );
     return;
   }
   const auto picture = m_textures.picture(texture, kWhite);
@@ -474,7 +622,7 @@ void ZuiRenderBackend::drawFullscreenTexture(TextureId texture, bool flipY) {
 }
 
 void ZuiRenderBackend::drawFullscreenTint(Color color) {
-  if (m_target == nullptr || m_offscreen || color.a <= 0.0F) {
+  if (m_target == nullptr || color.a <= 0.0F) {
     return;
   }
   ailunia_zui_command command{};
@@ -489,16 +637,17 @@ void ZuiRenderBackend::drawFullscreenTint(Color color) {
 void ZuiRenderBackend::drawFramebufferBlur(
     TextureId sourceTexture, std::uint32_t width, std::uint32_t height, float directionX, float directionY, float radius
 ) {
-  (void)sourceTexture;
   (void)width;
   (void)height;
   (void)directionX;
   (void)directionY;
-  (void)radius;
+  if (Layer* layer = layerForTexture(sourceTexture); layer != nullptr) {
+    layer->blur = std::max(layer->blur, radius);
+  }
 }
 
 bool ZuiRenderBackend::glyphAtlasReady() const {
-  if (m_target == nullptr || m_offscreen) {
+  if (m_target == nullptr) {
     return false;
   }
   const char* enabled = std::getenv("NOCTALIA_ZUI_GLYPH_ATLAS");
@@ -561,7 +710,7 @@ ZuiRenderBackend::uploadGlyphBitmap(int width, int height, const std::uint8_t* r
 void ZuiRenderBackend::drawGlyphAtlas(
     std::uint32_t page, const GlyphAtlasQuad* quads, std::size_t count, const Color& color, const Mat3& transform
 ) {
-  if (m_target == nullptr || m_offscreen || page == 0 || quads == nullptr || count == 0) {
+  if (m_target == nullptr || page == 0 || quads == nullptr || count == 0) {
     return;
   }
 
@@ -587,6 +736,10 @@ float ZuiRenderBackend::logicalWidth() const noexcept {
   if (m_target == nullptr) {
     return 0.0F;
   }
+  if (m_recordingLayer != 0) {
+    auto found = m_layers.find(m_recordingLayer);
+    return found == m_layers.end() ? 0.0F : static_cast<float>(found->second.width);
+  }
   const float scale = m_target->scale() > 0.0F ? m_target->scale() : 1.0F;
   return static_cast<float>(m_target->width()) / scale;
 }
@@ -595,6 +748,78 @@ float ZuiRenderBackend::logicalHeight() const noexcept {
   if (m_target == nullptr) {
     return 0.0F;
   }
+  if (m_recordingLayer != 0) {
+    auto found = m_layers.find(m_recordingLayer);
+    return found == m_layers.end() ? 0.0F : static_cast<float>(found->second.height);
+  }
   const float scale = m_target->scale() > 0.0F ? m_target->scale() : 1.0F;
   return static_cast<float>(m_target->height()) / scale;
+}
+
+void ZuiRenderBackend::replayLayer(const Layer& layer, const Mat3& transform, float alpha, bool flipY) {
+  if (layer.commands.empty() && layer.background.a <= 0.0F) {
+    return;
+  }
+  if (traceLayers()) {
+    kLog.info(
+        "layer {} replay commands={} quads={} blur={:.1F} alpha={:.2F}", layer.id, layer.commands.size(),
+        layer.quads.size(), layer.blur, alpha
+    );
+  }
+  Mat3 world = transform;
+  if (flipY) {
+    world = world * Mat3::translation(0.0F, static_cast<float>(layer.height)) * Mat3::scale(1.0F, -1.0F);
+  }
+  pushTransform(world);
+  if (alpha < 1.0F) {
+    ailunia_zui_command opacity{};
+    opacity.kind = AILUNIA_ZUI_COMMAND_PUSH;
+    opacity.opacity = std::clamp(alpha, 0.0F, 1.0F);
+    opacity.transform[0] = 1.0F;
+    opacity.transform[3] = 1.0F;
+    append(opacity);
+  }
+  if (layer.blur > 0.0F) {
+    ailunia_zui_command blur{};
+    blur.kind = AILUNIA_ZUI_COMMAND_PUSH;
+    blur.opacity = 1.0F;
+    blur.transform[0] = 1.0F;
+    blur.transform[3] = 1.0F;
+    blur.clip = ailunia_zui_rect{0.0F, 0.0F, static_cast<float>(layer.width), static_cast<float>(layer.height)};
+    blur.flags = AILUNIA_ZUI_FLAG_HAS_CLIP;
+    // The shim reads blur from the reserved field; see addPush.
+    blur.reserved = static_cast<std::uint32_t>(std::max(0.0F, layer.blur) * 1000.0F);
+    append(blur);
+  }
+  if (layer.background.a > 0.0F) {
+    ailunia_zui_command background{};
+    background.kind = AILUNIA_ZUI_COMMAND_BOX;
+    background.tag = nextTag();
+    background.rect = ailunia_zui_rect{0.0F, 0.0F, static_cast<float>(layer.width), static_cast<float>(layer.height)};
+    background.fill = toAbiColor(layer.background);
+    background.opacity = 1.0F;
+    append(background);
+  }
+
+  std::uint32_t quadBase = currentQuadCount();
+  for (ailunia_zui_command command : layer.commands) {
+    if (command.kind == AILUNIA_ZUI_COMMAND_GLYPHS) {
+      const std::uint32_t count = command.quad_count;
+      const std::uint32_t start = command.quad_offset;
+      for (std::uint32_t i = 0; i < count && start + i < layer.quads.size(); ++i) {
+        appendQuad(layer.quads[start + i]);
+      }
+      command.quad_offset = quadBase;
+      quadBase += count;
+    }
+    append(command);
+  }
+
+  if (layer.blur > 0.0F) {
+    popGroup();
+  }
+  if (alpha < 1.0F) {
+    popGroup();
+  }
+  popGroup();
 }

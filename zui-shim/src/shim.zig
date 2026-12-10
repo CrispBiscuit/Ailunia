@@ -274,6 +274,7 @@ fn addPush(scene: *zui.Scene, command: *const CCommand) void {
     var group: zui.Group = .{
         .transform = command.transform,
         .alpha = std.math.clamp(command.opacity, 0.0, 1.0),
+        .blur = @as(f32, @floatFromInt(command.reserved)) / 1000.0,
     };
     if (command.flags & flag_has_clip != 0) {
         group.clip = .{ .rect = toRect(command.clip), .radius = command.clip_radius };

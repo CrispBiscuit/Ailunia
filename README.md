@@ -39,6 +39,7 @@ zui 版 Noctalia：用 **zui (Zig/Vulkan)** 替换 noctalia 的 **GLES + Cairo/P
 | `docs/08-workflow.md` | 构建、headless 验证、golden image 流程 |
 | `docs/09-m0.md` | M0 交付记录：C ABI、meson 接入、无头矩形验证 |
 | `docs/10-m1.md` | M1 进展：zui 后端接管真实表面（bar/设置向导） |
+| `docs/11-m2.md` | M2 第一片：离屏/缓存层、壁纸、锁屏、golden image |
 
 ## 状态
 
@@ -50,5 +51,8 @@ zui 版 Noctalia：用 **zui (Zig/Vulkan)** 替换 noctalia 的 **GLES + Cairo/P
   向导已由 zui 绘制（矩形/渐变/图片/共享 glyph atlas 文字），
   `tools/zui-app-check.sh` 无头验证通过。离屏层/模糊/自定义 GL 节点属于 M2。
   详见 `docs/10-m1.md`。
+- 2026-12-10：**M2 进行中（第一片）** —— zui 离屏/缓存层记录-重放、
+  `CachedLayer`/`BlurCache` 接通、壁纸改走 zui 图片、锁屏可渲染、
+  `tools/golden-check.sh` 第一道 golden image 通过。详见 `docs/11-m2.md`。
 - 已完成的先期工作（在 noctalia fork 上验证过）：内存回收 patch、
   `plugins stats` 计量 —— 见 `docs/04-measurements.md`。

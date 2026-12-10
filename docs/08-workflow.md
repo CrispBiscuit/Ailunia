@@ -81,6 +81,15 @@ awk '/^Rss:/{r=$2}/^Pss:/{p=$2}/^Pss_File:/{f=$2}/^Pss_Anon:/{a=$2}
 
 ## golden image 回归
 
+第一道静态 bar 检查：
+
+```sh
+./tools/golden-check.sh            # 与 tests/golden/bar.png 比对
+./tools/golden-check.sh --update   # 重建基线
+```
+
+完整流程：
+
 1. 固定输出分辨率与缩放（3840×2160 @1.5）。
 2. 每个界面截图：bar、启动器、控制中心、设置、通知、锁屏、OSD、剪贴板。
 3. 与基线做像素 diff，阈值 3%（允许抗锯齿差异）。

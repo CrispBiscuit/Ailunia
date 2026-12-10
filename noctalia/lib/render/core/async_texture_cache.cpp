@@ -63,7 +63,8 @@ void AsyncTextureCache::ReadySubscription::disconnect() {
 }
 
 AsyncTextureCache::AsyncTextureCache() {
-  m_textureManager = createDefaultTextureManager();
+  m_ownedTextureManager = createDefaultTextureManager();
+  m_textureManager = m_ownedTextureManager.get();
 
   m_eventFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
   if (m_eventFd < 0) {
@@ -113,6 +114,27 @@ AsyncTextureCache::~AsyncTextureCache() {
 }
 
 void AsyncTextureCache::initialize(GlSharedContext* sharedGl) { m_sharedGl = sharedGl; }
+
+void AsyncTextureCache::setTextureManager(TextureManager* manager) {
+  if (m_textureManager == manager) {
+    return;
+  }
+  if (!m_entries.empty()) {
+    makeCurrent();
+    for (auto& [key, entry] : m_entries) {
+      (void)key;
+      if (entry.handle.id != 0) {
+        m_textureManager->unload(entry.handle);
+      }
+    }
+    m_entries.clear();
+  }
+  if (m_textureManager != nullptr) {
+    m_textureManager->cleanup();
+  }
+  m_ownedTextureManager.reset();
+  m_textureManager = manager;
+}
 
 AsyncTextureCache::ReadySubscription
 AsyncTextureCache::subscribeReady(const ImageDecodeRequest& request, TextureReadyCallback callback) {

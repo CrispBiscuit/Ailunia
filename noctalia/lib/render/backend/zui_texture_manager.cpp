@@ -83,6 +83,7 @@ const ZuiTextureManager::Record* ZuiTextureManager::recordFor(TextureId id) cons
 }
 
 TextureHandle ZuiTextureManager::loadFromRgba(const std::uint8_t* data, int width, int height, bool mipmap) {
+  const std::scoped_lock lock(m_mutex);
   (void)mipmap;
   if (data == nullptr || width <= 0 || height <= 0) {
     return {};
@@ -102,6 +103,7 @@ TextureHandle ZuiTextureManager::loadFromRaw(
     const std::uint8_t* data, std::size_t size, int width, int height, int stride, PixmapFormat format,
     bool mipmap
 ) {
+  const std::scoped_lock lock(m_mutex);
   (void)mipmap;
   if (data == nullptr || size == 0 || width <= 0 || height <= 0) {
     return {};
@@ -176,6 +178,7 @@ TextureHandle ZuiTextureManager::loadFromRaw(
 TextureHandle ZuiTextureManager::loadFromPixels(
     const std::uint8_t* data, int width, int height, TextureDataFormat format, TextureFilter filter, bool mipmap
 ) {
+  const std::scoped_lock lock(m_mutex);
   (void)filter;
   (void)mipmap;
   if (data == nullptr || width <= 0 || height <= 0) {
@@ -215,6 +218,7 @@ TextureHandle ZuiTextureManager::loadFromPixels(
 }
 
 TextureHandle ZuiTextureManager::createEmpty(int width, int height, TextureDataFormat format, TextureFilter filter) {
+  const std::scoped_lock lock(m_mutex);
   (void)filter;
   if (width <= 0 || height <= 0) {
     return {};
@@ -233,6 +237,7 @@ bool ZuiTextureManager::replace(
     TextureHandle& handle, const std::uint8_t* data, int width, int height, TextureDataFormat format,
     TextureFilter filter, bool mipmap
 ) {
+  const std::scoped_lock lock(m_mutex);
   TextureHandle next = loadFromPixels(data, width, height, format, filter, mipmap);
   if (!next.valid()) {
     return false;
@@ -245,6 +250,7 @@ bool ZuiTextureManager::replace(
 bool ZuiTextureManager::updateSubImage(
     TextureHandle& handle, const std::uint8_t* data, int x, int y, int width, int height, TextureDataFormat format
 ) {
+  const std::scoped_lock lock(m_mutex);
   if (!handle.valid() || handle.generation != m_generation || data == nullptr || x < 0 || y < 0 || width <= 0
       || height <= 0 || x + width > handle.width || y + height > handle.height) {
     return false;
@@ -279,6 +285,7 @@ bool ZuiTextureManager::updateSubImage(
 }
 
 void ZuiTextureManager::unload(TextureHandle& handle) {
+  const std::scoped_lock lock(m_mutex);
   if (handle.id.valid() && handle.generation == m_generation) {
     const auto index = static_cast<std::size_t>(handle.id.value() - 1U);
     if (index < m_records.size()) {
@@ -290,11 +297,13 @@ void ZuiTextureManager::unload(TextureHandle& handle) {
 }
 
 void ZuiTextureManager::cleanup() {
+  const std::scoped_lock lock(m_mutex);
   m_records.clear();
   m_free.clear();
 }
 
 void ZuiTextureManager::abandonGpuResources() noexcept {
+  const std::scoped_lock lock(m_mutex);
   ++m_generation;
   m_records.clear();
   m_free.clear();
@@ -333,6 +342,7 @@ std::vector<std::uint8_t> ZuiTextureManager::buildTinted(const Record& record, c
 }
 
 std::optional<ZuiPicture> ZuiTextureManager::picture(TextureId id, const Color& tint) {
+  const std::scoped_lock lock(m_mutex);
   Record* record = recordFor(id);
   if (record == nullptr) {
     return std::nullopt;

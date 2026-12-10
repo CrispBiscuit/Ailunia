@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -96,6 +97,7 @@ public:
   ) override;
 
   TextureManager& textureManager() override { return m_textures; }
+  [[nodiscard]] bool supportsCustomPrograms() const override { return false; }
 
   // GlyphAtlasBackend
   [[nodiscard]] bool glyphAtlasReady() const override;
@@ -107,13 +109,18 @@ public:
   ) override;
 
 private:
-  void append(const ailunia_zui_command& command);
-  void pushTransform(const Mat3& transform);
-  void popGroup();
-  void closeScissor();
-  [[nodiscard]] std::uint32_t nextTag() noexcept { return m_nextTag++; }
-  [[nodiscard]] float logicalWidth() const noexcept;
-  [[nodiscard]] float logicalHeight() const noexcept;
+  struct Layer {
+    std::uint32_t id = 0;
+    TextureId texture;
+    int width = 0;
+    int height = 0;
+    std::vector<ailunia_zui_command> commands;
+    std::vector<ailunia_zui_quad> quads;
+    Color background = rgba(0.0F, 0.0F, 0.0F, 0.0F);
+    float blur = 0.0F;
+    bool alive = true;
+    bool recording = false;
+  };
 
   struct GlyphPage {
     std::uint32_t id = 0;
@@ -122,14 +129,30 @@ private:
     int row = 0;
   };
 
+  void append(const ailunia_zui_command& command);
+  void appendQuad(const ailunia_zui_quad& quad);
+  [[nodiscard]] std::uint32_t currentQuadCount() const;
+  [[nodiscard]] Layer* currentLayer();
+  [[nodiscard]] Layer* layerForTexture(TextureId texture);
+  void destroyLayer(std::uint32_t id);
+  void replayLayer(const Layer& layer, const Mat3& transform, float alpha, bool flipY);
+  void pushTransform(const Mat3& transform);
+  void popGroup();
+  void closeScissor();
+  [[nodiscard]] std::uint32_t nextTag() noexcept { return m_nextTag++; }
+  [[nodiscard]] float logicalWidth() const noexcept;
+  [[nodiscard]] float logicalHeight() const noexcept;
+
   ZuiTextureManager m_textures;
   ZuiSurfaceTarget* m_target = nullptr;
   std::vector<ailunia_zui_command> m_commands;
   std::vector<ailunia_zui_quad> m_quads;
   std::vector<GlyphPage> m_glyphPages;
+  std::unordered_map<std::uint32_t, Layer> m_layers;
+  std::uint32_t m_nextLayerId = 1;
+  std::uint32_t m_recordingLayer = 0;
   std::uint32_t m_nextTag = 1;
   bool m_scissorOpen = false;
-  bool m_offscreen = false;
   Color m_background = rgba(0.0F, 0.0F, 0.0F, 0.0F);
   bool m_submitErrorLogged = false;
 };

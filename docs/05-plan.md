@@ -8,7 +8,7 @@
 |---|---|---|
 | M0 | 完成 | `docs/09-m0.md`：C ABI、meson、无头矩形 |
 | M1 | 完成 | `docs/10-m1.md`：真实 bar/向导、共享 Atlas、glyph atlas、内存对照 |
-| M2 | 未开始 | 离屏层/模糊/分数缩放 |
+| M2 | 进行中 | `docs/11-m2.md`：离屏/缓存层、壁纸、锁屏、golden image 第一片 |
 
 ## 总量
 

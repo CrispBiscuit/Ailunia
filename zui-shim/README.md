@@ -39,6 +39,7 @@ zig build smoke           # 构建 C 版矩形冒烟程序
 
 `PUSH` 的 `transform` 是 `[a b c d e f]` 2×3 列主序；`tag` 传给 zui 的
 scene diff，同一父组下的 tag 必须稳定且唯一。`tag = 0` 合法但不参与动效。
+`PUSH.reserved` 为 `blur_radius * 1000`，用于 zui 组模糊（离屏层/缓存层重放）。
 
 ## 冒烟测试
 

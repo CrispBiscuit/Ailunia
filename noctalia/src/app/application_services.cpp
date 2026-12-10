@@ -28,6 +28,9 @@
 #include "dbus/polkit/polkit_poll_source.h"
 #include "dbus/polkit/polkit_session_support.h"
 #include "dbus/power/power_profiles_service.h"
+
+#include <cstdlib>
+#include <cstring>
 #include "dbus/secret/secret_collection_probe.h"
 #include "dbus/session_bus.h"
 #include "dbus/system_bus.h"
@@ -892,7 +895,12 @@ void Application::initStyleThemeAndWayland() {
     TextureManager::setGlobalMipmapsEnabled(false);
   }
   m_glShared.initialize(m_wayland.display(), m_configService.config().shell.sharedGlContext);
-  auto* sharedGlPtr = m_glShared.hasSharedContext() ? &m_glShared : nullptr;
+  const char* rendererEnv = std::getenv("NOCTALIA_RENDERER");
+  const bool zuiRenderer = rendererEnv != nullptr && std::strcmp(rendererEnv, "zui") == 0;
+  // zui keeps the EGL context for legacy custom-program nodes, but its texture
+  // handles live in the zui backend's CPU manager; do not create a separate
+  // GLES texture manager for the shared/async caches.
+  auto* sharedGlPtr = (!zuiRenderer && m_glShared.hasSharedContext()) ? &m_glShared : nullptr;
   m_sharedTextureCache.initialize(sharedGlPtr);
   m_asyncTextureCache.initialize(sharedGlPtr);
   m_wayland.setTextInputService(&m_textInputService);

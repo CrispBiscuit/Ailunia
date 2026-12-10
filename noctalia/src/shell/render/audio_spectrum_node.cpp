@@ -4,6 +4,9 @@
 #include "shell/render/programs/audio_spectrum_program.h"
 
 void AudioSpectrumNode::draw(RenderBackend& backend, const CustomDrawContext& context) const {
+  if (!backend.supportsCustomPrograms()) {
+    return;
+  }
   auto style = m_style;
   style.color1.a *= context.opacity;
   style.color2.a *= context.opacity;

@@ -26,6 +26,19 @@ telemetry_enabled = false
 polkit_agent = false
 clipboard_enabled = false
 
+[wallpaper.default]
+path = "__WALLPAPER__"
+
+[lockscreen]
+wallpaper = "__LOCK_WALLPAPER__"
+blur_intensity = 0.5
+tint_intensity = 0.2
+
+[backdrop]
+enabled = __BACKDROP__
+blur_intensity = 0.5
+tint_intensity = 0.1
+
 [bar.main]
 layer = "top"
 position = "top"
@@ -41,10 +54,22 @@ shadow = false
 auto_hide = false
 reserve_space = true
 start = ["launcher", "wallpaper"]
-center = ["clock"]
-end = ["volume", "battery"]
+center = __BAR_CENTER__
+end = __BAR_END__
 EOF
-sed -i "s/__SETUP_WIZARD__/${AILUNIA_SETUP_WIZARD:-false}/" "$config_home/noctalia/config.toml"
+if [ "${AILUNIA_STATIC_BAR:-0}" = "1" ]; then
+  bar_center='[]'
+  bar_end='[]'
+else
+  bar_center='["clock"]'
+  bar_end='["volume", "battery"]'
+fi
+sed -i -e "s/__SETUP_WIZARD__/${AILUNIA_SETUP_WIZARD:-false}/" \
+  -e "s|__BAR_CENTER__|$bar_center|" -e "s|__BAR_END__|$bar_end|" \
+  -e "s|__WALLPAPER__|${AILUNIA_WALLPAPER:-$root/noctalia/assets/noctalia-wallpaper.png}|" \
+  -e "s|__LOCK_WALLPAPER__|${AILUNIA_LOCK_WALLPAPER:-${AILUNIA_WALLPAPER:-$root/noctalia/assets/noctalia-wallpaper.png}}|" \
+  -e "s/__BACKDROP__/${AILUNIA_BACKDROP:-false}/" \
+  "$config_home/noctalia/config.toml"
 
 WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=gles2 WLR_LIBINPUT_NO_DEVICES=1 LIBSEAT_BACKEND=noop \
   umbriel -c "$run/umbriel.toml" >"$run/umbriel.log" 2>&1 &
@@ -75,6 +100,13 @@ if ! kill -0 "$app_pid" 2>/dev/null; then
   tail -40 "$run/noctalia.log" >&2
   kill -9 "$umbriel_pid" 2>/dev/null || true
   exit 1
+fi
+
+if [ "${AILUNIA_LOCK:-0}" = "1" ]; then
+  XDG_CONFIG_HOME="$config_home" XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$run/cache" \
+    XDG_DATA_HOME="$run/data" WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" \
+    "$bin" msg session lock >/dev/null 2>&1 || true
+  sleep 4
 fi
 
 WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" umbriel msg cheatsheet-close >/dev/null 2>&1 || true

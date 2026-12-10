@@ -4,6 +4,9 @@
 #include "shell/render/programs/countdown_ring_program.h"
 
 void CountdownRingNode::draw(RenderBackend& backend, const CustomDrawContext& context) const {
+  if (!backend.supportsCustomPrograms()) {
+    return;
+  }
   auto style = m_style;
   style.color.a *= context.opacity;
   auto& program = backend.extension<CountdownRingProgram>();

@@ -4,6 +4,9 @@
 #include "shell/render/programs/wallpaper_mask_program.h"
 
 void WallpaperMaskNode::draw(RenderBackend& backend, const CustomDrawContext& /*context*/) const {
+  if (!backend.supportsCustomPrograms()) {
+    return;
+  }
   if (!m_params.has_value() || m_params->texture == 0) {
     return;
   }

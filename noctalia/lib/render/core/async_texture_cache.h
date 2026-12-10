@@ -76,6 +76,9 @@ public:
   AsyncTextureCache& operator=(const AsyncTextureCache&) = delete;
 
   void initialize(GlSharedContext* sharedGl);
+  // Use an external texture manager (the render backend's) instead of the
+  // owned GLES manager. The cache must be empty when this is called.
+  void setTextureManager(TextureManager* manager);
   void setMakeCurrentCallback(std::function<void()> callback) { m_makeCurrentCallback = std::move(callback); }
 
   // Settled requests (ready or failed) call back immediately and return an empty subscription.
@@ -140,7 +143,8 @@ private:
 
   GlSharedContext* m_sharedGl = nullptr;
   std::function<void()> m_makeCurrentCallback;
-  std::unique_ptr<TextureManager> m_textureManager;
+  std::unique_ptr<TextureManager> m_ownedTextureManager;
+  TextureManager* m_textureManager = nullptr;
   int m_eventFd = -1;
   std::vector<std::thread> m_workers;
   std::atomic<bool> m_shutdown{false};

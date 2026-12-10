@@ -157,6 +157,11 @@ public:
 
   virtual TextureManager& textureManager() = 0;
 
+  // False when the backend cannot run raw-GL RenderExtension programs. Such
+  // callers must use the generic draw* path instead (zui does this for the
+  // wallpaper).
+  [[nodiscard]] virtual bool supportsCustomPrograms() const { return true; }
+
   // Returns this backend's instance of T, creating it on first use. The backend destroys or
   // abandons every extension together with its own GPU objects.
   template <typename T> T& extension() {

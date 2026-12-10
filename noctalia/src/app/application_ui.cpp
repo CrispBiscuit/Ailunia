@@ -1,6 +1,9 @@
 #include "app/main_loop.h"
 #include "application.h"
 #include "application_internal.h"
+
+#include <cstdlib>
+#include <cstring>
 #include "compositors/compositor_detect.h"
 #include "config/config_types.h"
 #include "core/deferred_call.h"
@@ -105,6 +108,10 @@ void Application::initUi() {
 void Application::initUiRenderSurfacesAndSettings() {
 
   m_renderContext.initialize(m_glShared);
+  const char* rendererEnv = std::getenv("NOCTALIA_RENDERER");
+  if (rendererEnv != nullptr && std::strcmp(rendererEnv, "zui") == 0) {
+    m_asyncTextureCache.setTextureManager(&m_renderContext.backend().textureManager());
+  }
   m_renderContext.setAsyncTextureCache(&m_asyncTextureCache);
   m_glShared.setGraphicsResetCallback([this](RenderGraphicsResetStatus status) { onGraphicsReset(status); });
   if (!m_glShared.hasSharedContext()) {

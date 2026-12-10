@@ -50,6 +50,9 @@ bool FancyAudioVisualizerNode::setSpectrumValues(TextureManager& textures, std::
 }
 
 void FancyAudioVisualizerNode::draw(RenderBackend& backend, const CustomDrawContext& context) const {
+  if (!backend.supportsCustomPrograms()) {
+    return;
+  }
   if (m_texture.id == 0) {
     return;
   }

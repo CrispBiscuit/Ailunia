@@ -9,6 +9,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include <mutex>
+
 // A CPU-side picture ready to be uploaded to zui. `pixels` is premultiplied
 // RGBA8 and only valid for the duration of the current draw call.
 struct ZuiPicture {
@@ -80,4 +82,5 @@ private:
   std::vector<std::uint32_t> m_free;
   std::uint64_t m_generation = 1;
   std::uint64_t m_revision = 0;
+  mutable std::recursive_mutex m_mutex;
 };

@@ -4,6 +4,9 @@
 #include "shell/render/programs/screen_corner_program.h"
 
 void ScreenCornerNode::draw(RenderBackend& backend, const CustomDrawContext& context) const {
+  if (!backend.supportsCustomPrograms()) {
+    return;
+  }
   auto style = m_style;
   style.color.a *= context.opacity;
   auto& program = backend.extension<ScreenCornerProgram>();

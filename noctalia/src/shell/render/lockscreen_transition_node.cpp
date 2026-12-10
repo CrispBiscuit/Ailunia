@@ -4,6 +4,9 @@
 #include "shell/render/programs/lockscreen_transition_program.h"
 
 void LockscreenTransitionNode::draw(RenderBackend& backend, const CustomDrawContext& context) const {
+  if (!backend.supportsCustomPrograms()) {
+    return;
+  }
   if (m_texture == 0) {
     return;
   }
