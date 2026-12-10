@@ -106,7 +106,7 @@ if [ "${AILUNIA_LOCK:-0}" = "1" ]; then
   XDG_CONFIG_HOME="$config_home" XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$run/cache" \
     XDG_DATA_HOME="$run/data" WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" \
     "$bin" msg session lock >/dev/null 2>&1 || true
-  sleep 4
+  sleep 8
 fi
 
 WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" umbriel msg cheatsheet-close >/dev/null 2>&1 || true
