@@ -201,12 +201,16 @@ private:
   TextureHandle m_blurredWallpaperTexture{};
   TextureHandle m_blurredDesktopTexture{};
   TextureHandle m_transitionCaptureTexture{};
+  // True when the transition texture is the shared wallpaper lease (no
+  // screencopy available); the lease owns it, so never unload it here.
+  bool m_transitionTextureBorrowed = false;
   BlurCache m_blurCache;
   BlurCache m_wallpaperBlurCache;
   std::optional<ScreencopyImage> m_desktopCapture;
   LockscreenTransitionKind m_transition = LockscreenTransitionKind::Fade;
   LockscreenTransitionParams m_transitionParams;
   TransitionPhase m_transitionPhase = TransitionPhase::Disabled;
+  bool m_transitionRequested = false;
   AnimationManager::Id m_transitionAnimation = 0;
   float m_transitionProgress = 1.0F;
   float m_transitionDurationMs = 1500.0F;

@@ -11,7 +11,7 @@ void LockscreenTransitionNode::draw(RenderBackend& backend, const CustomDrawCont
     // The custom program implements per-pixel wipes, discs, stripes and so on.
     // Without custom shaders we approximate every kind with a fade of the
     // incoming lockscreen texture, driven by the same progress value.
-    const float opacity = context.opacity * std::clamp(m_progress, 0.0F, 1.0F);
+    const float opacity = context.opacity * (1.0F - std::clamp(m_progress, 0.0F, 1.0F));
     if (opacity <= 0.0F) {
       return;
     }

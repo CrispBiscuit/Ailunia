@@ -18,6 +18,8 @@
 #include "shell/render/wallpaper_node.h"
 #include "shell/session/session_action_meta.h"
 #include "shell/session/session_action_runner.h"
+
+#include <cstdlib>
 #include "system/weather_service.h"
 #include "time/time_format.h"
 #include "ui/builders.h"
@@ -715,9 +717,15 @@ bool LockSurface::initialize(ext_session_lock_v1* lock, wl_output* output, std::
   // Upload the immutable cover before the lock request is flushed. The first
   // configured lock-surface frame can then be the captured desktop immediately.
   if (m_transitionPhase == TransitionPhase::Cover && !ensureTransitionCaptureTexture()) {
-    m_transitionPhase = TransitionPhase::Disabled;
-    m_transitionProgress = 1.0F;
-    syncTransitionCover();
+    // The wallpaper lease may still be loading; applyWallpaperTexture() retries
+    // once it arrives. Only disable when there is no possible source at all.
+    if (m_desktopCapture.has_value() || !m_wallpaperPath.empty()) {
+      // keep Cover pending
+    } else {
+      m_transitionPhase = TransitionPhase::Disabled;
+      m_transitionProgress = 1.0F;
+      syncTransitionCover();
+    }
   }
 
   if (!createWlSurface()) {
@@ -895,8 +903,11 @@ void LockSurface::configureTransition(
   m_transitionDurationMs = std::max(0.0F, durationMs);
   m_transitionProgress = 1.0F;
   m_enterTransitionRequested = false;
+  m_transitionRequested = transition.has_value() && !m_blackout;
 
-  if (!transition.has_value() || m_blackout || !m_desktopCapture.has_value() || m_desktopCapture->rgba.empty()) {
+  const bool hasCapture = m_desktopCapture.has_value() && !m_desktopCapture->rgba.empty();
+  const bool hasWallpaper = m_wallpaperLease.texture().valid();
+  if (!transition.has_value() || m_blackout) {
     m_transitionPhase = TransitionPhase::Disabled;
     syncTransitionCover();
     return;
@@ -905,6 +916,16 @@ void LockSurface::configureTransition(
   m_transition = *transition;
   m_transitionProgress = 0.0F;
   m_transitionPhase = TransitionPhase::Cover;
+  // Without screencopy (headless, or compositors without wlr-screencopy) fade
+  // from the lockscreen wallpaper instead of disabling the transition. The
+  // wallpaper may still be loading here; applyWallpaperTexture() retries.
+  if (!hasCapture && hasWallpaper) {
+    m_transitionCaptureTexture = m_wallpaperLease.texture();
+    m_transitionTextureBorrowed = true;
+  } else {
+    m_transitionCaptureTexture = {};
+    m_transitionTextureBorrowed = false;
+  }
   syncTransitionCover();
   requestLayout();
 }
@@ -952,6 +973,7 @@ void LockSurface::startExitTransition() {
       [this](float progress) {
         m_transitionProgress = progress;
         syncTransitionCover();
+        requestFrameTick();
       },
       [this] {
         m_transitionAnimation = 0;
@@ -979,9 +1001,11 @@ void LockSurface::suppressEntryTransition() {
   m_enterTransitionRequested = false;
   m_transitionPhase = TransitionPhase::Disabled;
   m_transitionProgress = 1.0F;
+  m_transitionRequested = false;
   auto captureTexture = std::exchange(m_transitionCaptureTexture, {});
+  const bool borrowed = std::exchange(m_transitionTextureBorrowed, false);
   syncTransitionCover();
-  if (captureTexture.id != 0 && renderContext() != nullptr) {
+  if (!borrowed && captureTexture.id != 0 && renderContext() != nullptr) {
     renderContext()->backend().makeCurrentNoSurface();
     renderContext()->textureManager().unload(captureTexture);
   }
@@ -1164,12 +1188,23 @@ bool LockSurface::ensureTransitionCaptureTexture() {
   if (m_transitionCaptureTexture.id != 0) {
     return true;
   }
-  if (renderContext() == nullptr
-      || !m_desktopCapture.has_value()
+  if (renderContext() == nullptr) {
+    return false;
+  }
+  if (!m_desktopCapture.has_value()
       || m_desktopCapture->rgba.empty()
       || m_desktopCapture->width <= 0
       || m_desktopCapture->height <= 0) {
-    return false;
+    // Screencopy is unavailable: borrow the lockscreen wallpaper as the
+    // transition source so lock/unlock still animates.
+    const TextureHandle wallpaper = m_wallpaperLease.texture();
+    if (!wallpaper.valid()) {
+      return false;
+    }
+    m_transitionCaptureTexture = wallpaper;
+    m_transitionTextureBorrowed = true;
+    syncTransitionCover();
+    return true;
   }
 
   auto& backend = renderContext()->backend();
@@ -1179,6 +1214,7 @@ bool LockSurface::ensureTransitionCaptureTexture() {
   const auto& capture = *m_desktopCapture;
   m_transitionCaptureTexture =
       renderContext()->textureManager().loadFromRgba(capture.rgba.data(), capture.width, capture.height, false);
+  m_transitionTextureBorrowed = false;
   syncTransitionCover();
   return m_transitionCaptureTexture.id != 0;
 }
@@ -1211,6 +1247,16 @@ void LockSurface::syncTransitionCover() {
     return;
   }
 
+  if (const char* preview = std::getenv("NOCTALIA_LOCK_TRANSITION_PROGRESS");
+      preview != nullptr && m_transitionCaptureTexture.id != 0) {
+    char* end = nullptr;
+    const float progress = std::strtof(preview, &end);
+    if (end != preview) {
+      m_transitionPhase = TransitionPhase::Entering;
+      m_transitionProgress = std::clamp(progress, 0.0F, 1.0F);
+    }
+  }
+
   const bool visible = m_transitionCaptureTexture.id != 0
       && m_transitionPhase != TransitionPhase::Disabled
       && m_transitionPhase != TransitionPhase::EnterEndpoint
@@ -1234,6 +1280,18 @@ void LockSurface::beginEnterAnimation() {
     return;
   }
 
+  if (const char* preview = std::getenv("NOCTALIA_LOCK_TRANSITION_PROGRESS"); preview != nullptr) {
+    char* end = nullptr;
+    const float progress = std::strtof(preview, &end);
+    if (end != preview) {
+      m_transitionPhase = TransitionPhase::Entering;
+      m_transitionProgress = std::clamp(progress, 0.0F, 1.0F);
+      syncTransitionCover();
+      requestRedraw();
+      return;
+    }
+  }
+
   cancelTransitionAnimation();
   m_transitionPhase = TransitionPhase::Entering;
   m_transitionProgress = 0.0F;
@@ -1243,6 +1301,7 @@ void LockSurface::beginEnterAnimation() {
       [this](float progress) {
         m_transitionProgress = progress;
         syncTransitionCover();
+        requestFrameTick();
       },
       [this] {
         m_transitionAnimation = 0;
@@ -2103,6 +2162,11 @@ void LockSurface::applyWallpaperTexture() {
   if (parseColorWallpaperPath(m_wallpaperPath, color)) {
     m_wallpaperLease.reset();
     m_pendingWallpaperLease.reset();
+    if (m_transitionTextureBorrowed) {
+      m_transitionCaptureTexture = {};
+      m_transitionTextureBorrowed = false;
+      syncTransitionCover();
+    }
     m_shownWallpaperPath.clear();
     m_pendingWallpaperPath.clear();
     if (m_blurredWallpaperTexture.id != 0 && renderContext() != nullptr) {
@@ -2145,6 +2209,15 @@ void LockSurface::applyWallpaperTexture() {
         m_wallpaperLease = std::move(m_pendingWallpaperLease);
         m_shownWallpaperPath = std::move(m_pendingWallpaperPath);
         m_pendingWallpaperPath.clear();
+        if (m_transitionTextureBorrowed) {
+          m_transitionCaptureTexture = m_wallpaperLease.texture();
+          syncTransitionCover();
+        } else if (m_transitionPhase == TransitionPhase::Cover && m_transitionCaptureTexture.id == 0) {
+          if (ensureTransitionCaptureTexture()) {
+            syncTransitionCover();
+            requestLayout();
+          }
+        }
       }
     }
 
@@ -2191,6 +2264,19 @@ void LockSurface::applyWallpaperTexture() {
   }
 
   m_wallpaperDirty = !loaded;
+  if (m_transitionRequested && m_transitionPhase == TransitionPhase::Disabled
+      && !m_desktopCapture.has_value()) {
+    const TextureHandle wallpaper = m_wallpaperLease.texture();
+    if (wallpaper.valid()) {
+      m_transitionCaptureTexture = wallpaper;
+      m_transitionTextureBorrowed = true;
+      m_transitionPhase = TransitionPhase::Cover;
+      m_transitionProgress = 0.0F;
+      syncTransitionCover();
+      requestLayout();
+      requestRedraw();
+    }
+  }
 }
 
 void LockSurface::releaseCaptureTextures() {
@@ -2198,6 +2284,7 @@ void LockSurface::releaseCaptureTextures() {
     m_blurredWallpaperTexture = {};
     m_blurredDesktopTexture = {};
     m_transitionCaptureTexture = {};
+    m_transitionTextureBorrowed = false;
     m_blurCache.destroy();
     m_wallpaperBlurCache.destroy();
     return;
@@ -2214,8 +2301,11 @@ void LockSurface::releaseCaptureTextures() {
     m_blurredDesktopTexture = {};
   }
   if (m_transitionCaptureTexture.id != 0) {
-    tm.unload(m_transitionCaptureTexture);
+    if (!m_transitionTextureBorrowed) {
+      tm.unload(m_transitionCaptureTexture);
+    }
     m_transitionCaptureTexture = {};
+    m_transitionTextureBorrowed = false;
   }
   m_blurCache.destroy();
   m_wallpaperBlurCache.destroy();
@@ -2308,6 +2398,7 @@ void LockSurface::prepareForGraphicsReset() noexcept {
   m_blurredWallpaperTexture = {};
   m_blurredDesktopTexture = {};
   m_transitionCaptureTexture = {};
+  m_transitionTextureBorrowed = false;
   m_captureDirty = true;
   m_wallpaperDirty = true;
 }

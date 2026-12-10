@@ -38,6 +38,15 @@ check() {
   if [ "$lock" = "1" ]; then
     env_args+=("AILUNIA_LOCK=1" "AILUNIA_LOCK_WALLPAPER=$lock_wallpaper" "AILUNIA_SECONDS=20")
   fi
+  if [ "$surface" = "lockscreen-transition" ]; then
+    env_args+=(
+      "AILUNIA_LOCK_WAIT=3"
+      "AILUNIA_LOCK_TRANSITION_MS=4000"
+      "AILUNIA_LOCK_TRANSITION_PROGRESS=0.5"
+      "AILUNIA_LOCK_DISABLE_SCREENCOPY=1"
+      "AILUNIA_SECONDS=8"
+    )
+  fi
   if [ -n "$surface" ]; then
     env_args+=("AILUNIA_SURFACE=$surface")
   fi
@@ -97,6 +106,7 @@ PY
 check bar "" 0 "$root/tests/golden/bar.png" "0,0,1280,60"
 check bar-1.5x "1.5" 0 "$root/tests/golden/bar-1.5x.png" "0,0,1280,60"
 check lockscreen "" 1 "$root/tests/golden/lockscreen.png" "0,0,1280,720"
+check lockscreen-transition "" 1 "$root/tests/golden/lockscreen-transition.png" "280,120,1000,620" lockscreen-transition
 check launcher "" 0 "$root/tests/golden/launcher.png" "260,50,1020,300" launcher
 check control-center "" 0 "$root/tests/golden/control-center.png" "720,300,935,540" control-center
 check settings "" 0 "$root/tests/golden/settings.png" "0,50,1280,720" settings

@@ -34,6 +34,15 @@ check() {
     if [ "$surface" = "plugin-wallpaper-mask" ]; then
       args+=("AILUNIA_DESKTOP_WIDGET_TYPE=local/ailunia-fixture:mask")
     fi
+    if [ "$surface" = "lockscreen-transition" ]; then
+      args+=(
+        "AILUNIA_LOCK=1"
+        "AILUNIA_LOCK_WAIT=3"
+        "AILUNIA_LOCK_TRANSITION_MS=4000"
+        "AILUNIA_LOCK_TRANSITION_PROGRESS=0.0"
+        "AILUNIA_LOCK_DISABLE_SCREENCOPY=1"
+      )
+    fi
     if [ -n "$scale" ]; then
       args+=("AILUNIA_SCALE=$scale")
     fi
@@ -75,5 +84,6 @@ check launcher "260,50,1020,300" launcher
 check settings "0,50,1280,720" settings
 check plugin-panel "360,50,920,450" plugin-panel
 check plugin-wallpaper-mask "360,150,920,570" plugin-wallpaper-mask
+check lockscreen-transition "280,120,1000,620" lockscreen-transition
 
 echo "parity: ok"

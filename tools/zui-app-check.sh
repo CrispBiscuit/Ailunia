@@ -28,6 +28,12 @@ if [ -n "${AILUNIA_PLUGIN_PATH:-}" ]; then
   cp -a "$AILUNIA_PLUGIN_PATH" "$config_home/noctalia/local-plugins/"
 fi
 export XDG_RUNTIME_DIR="$run"
+if [ -n "${AILUNIA_LOCK_TRANSITION_PROGRESS:-}" ]; then
+  export NOCTALIA_LOCK_TRANSITION_PROGRESS="$AILUNIA_LOCK_TRANSITION_PROGRESS"
+fi
+if [ "${AILUNIA_LOCK_DISABLE_SCREENCOPY:-0}" = "1" ]; then
+  export NOCTALIA_LOCK_DISABLE_SCREENCOPY=1
+fi
 printf '[general]\nshow_cheatsheet = false\n\n[output.HEADLESS-1]\nfocus_at_startup = true\n' > "$run/umbriel.toml"
 if [ -n "${AILUNIA_SCALE:-}" ]; then
   printf 'scale = %s\n' "$AILUNIA_SCALE" >> "$run/umbriel.toml"

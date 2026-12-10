@@ -18,6 +18,8 @@
 #include "shell/lockscreen/lock_surface.h"
 #include "shell/lockscreen/lockscreen_session_actions.h"
 #include "shell/session/session_action_runner.h"
+
+#include <cstdlib>
 #include "shell/wallpaper/wallpaper_geometry.h"
 #include "shell/wayland/capture_globals.h"
 #include "shell/wayland/shell_globals.h"
@@ -980,6 +982,9 @@ void LockScreen::syncInstances() {
 }
 
 bool LockScreen::shouldCaptureDesktop() const {
+  if (std::getenv("NOCTALIA_LOCK_DISABLE_SCREENCOPY") != nullptr) {
+    return false;
+  }
   if (m_configService == nullptr
       || m_wayland == nullptr
       || m_wayland->extension<ScreencopyGlobals>().manager() == nullptr) {
