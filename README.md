@@ -51,8 +51,8 @@ zui 版 Noctalia：用 **zui (Zig/Vulkan)** 替换 noctalia 的 **GLES + Cairo/P
   向导已由 zui 绘制（矩形/渐变/图片/共享 glyph atlas 文字），
   `tools/zui-app-check.sh` 无头验证通过。离屏层/模糊/自定义 GL 节点属于 M2。
   详见 `docs/10-m1.md`。
-- 2026-12-10：**M2 进行中（第一片）** —— zui 离屏/缓存层记录-重放、
-  `CachedLayer`/`BlurCache` 接通、壁纸改走 zui 图片、锁屏可渲染、
-  `tools/golden-check.sh` 第一道 golden image 通过。详见 `docs/11-m2.md`。
+- 2026-12-10：**M2 完成第一版** —— zui 离屏/缓存层记录-重放、锁屏模糊
+  壁纸可见、1.5x 分数缩放、bar 1x/1.5x + 锁屏三面 golden image 全部通过。
+  详见 `docs/11-m2.md`。M3 开始接通全部表面。
 - 已完成的先期工作（在 noctalia fork 上验证过）：内存回收 patch、
   `plugins stats` 计量 —— 见 `docs/04-measurements.md`。

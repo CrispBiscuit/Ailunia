@@ -203,6 +203,10 @@ bool ZuiRenderBackend::beginFrame(RenderTarget& target) {
   m_nextTag = 1;
   m_scissorOpen = false;
   m_recordingLayer = 0;
+  for (auto& [id, layer] : m_layers) {
+    (void)id;
+    layer.recording = false;
+  }
   m_background = rgba(0.0F, 0.0F, 0.0F, 0.0F);
   return true;
 }
@@ -283,7 +287,7 @@ void ZuiRenderBackend::bindFramebuffer(const RenderFramebuffer& framebuffer) {
     return;
   }
   Layer& layer = found->second;
-  if (m_recordingLayer != id) {
+  if (!layer.recording) {
     layer.commands.clear();
     layer.quads.clear();
     layer.background = rgba(0.0F, 0.0F, 0.0F, 0.0F);

@@ -2128,7 +2128,10 @@ void LockSurface::applyWallpaperTexture() {
           SharedTextureRequest{.path = m_wallpaperPath, .coverage = m_wallpaperCoverage}, &renderContext()->backend(),
           [this] {
             m_wallpaperDirty = true;
+            applyWallpaperTexture();
+            requestUpdate();
             requestLayout();
+            renderNow();
           }
       );
       m_pendingWallpaperPath = m_pendingWallpaperLease.empty() ? std::string{} : m_wallpaperPath;

@@ -19,6 +19,9 @@ rm -rf "$run"
 mkdir -p "$run" "$config_home/noctalia" "$state_home"
 export XDG_RUNTIME_DIR="$run"
 : > "$run/umbriel.toml"
+if [ -n "${AILUNIA_SCALE:-}" ]; then
+  printf '[output.HEADLESS-1]\nscale = %s\n' "$AILUNIA_SCALE" > "$run/umbriel.toml"
+fi
 cat > "$config_home/noctalia/config.toml" <<'EOF'
 [shell]
 setup_wizard_enabled = __SETUP_WIZARD__
