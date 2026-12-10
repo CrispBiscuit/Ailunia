@@ -2,6 +2,7 @@
 
 #include "render/backend/render_backend.h"
 #include "render/backend/zui_texture_manager.h"
+#include "render/text/glyph_atlas.h"
 
 #include "ailunia_zui.h"
 
@@ -47,7 +48,7 @@ private:
 // M1 zui backend. Rectangles, gradients, pictures and transformed glyph quads
 // go through the C ABI as one command array per frame. Offscreen framebuffers,
 // blur and custom GL programs are not supported yet; those nodes are skipped.
-class ZuiRenderBackend final : public RenderBackend {
+class ZuiRenderBackend final : public RenderBackend, public GlyphAtlasBackend {
 public:
   ZuiRenderBackend() = default;
   ~ZuiRenderBackend() override;
@@ -96,6 +97,15 @@ public:
 
   TextureManager& textureManager() override { return m_textures; }
 
+  // GlyphAtlasBackend
+  [[nodiscard]] bool glyphAtlasReady() const override;
+  [[nodiscard]] std::optional<GlyphAtlasSpot>
+  uploadGlyphBitmap(int width, int height, const std::uint8_t* rgba, int row) override;
+  void drawGlyphAtlas(
+      std::uint32_t page, const GlyphAtlasQuad* quads, std::size_t count, const Color& color,
+      const Mat3& transform
+  ) override;
+
 private:
   void append(const ailunia_zui_command& command);
   void pushTransform(const Mat3& transform);
@@ -105,9 +115,18 @@ private:
   [[nodiscard]] float logicalWidth() const noexcept;
   [[nodiscard]] float logicalHeight() const noexcept;
 
+  struct GlyphPage {
+    std::uint32_t id = 0;
+    int x = 0;
+    int y = 0;
+    int row = 0;
+  };
+
   ZuiTextureManager m_textures;
   ZuiSurfaceTarget* m_target = nullptr;
   std::vector<ailunia_zui_command> m_commands;
+  std::vector<ailunia_zui_quad> m_quads;
+  std::vector<GlyphPage> m_glyphPages;
   std::uint32_t m_nextTag = 1;
   bool m_scissorOpen = false;
   bool m_offscreen = false;

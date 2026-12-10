@@ -46,8 +46,9 @@ zui 版 Noctalia：用 **zui (Zig/Vulkan)** 替换 noctalia 的 **GLES + Cairo/P
 - 2026-12-10：**M0 完成** —— `zui-shim` 的 C ABI v1 可链接，meson 调
   `zig build`，`noctalia --version` 报告 zui 版本，`ailunia-zui-smoke` 在
   headless umbriel 上画出圆角矩形。详见 `docs/09-m0.md`。
-- 2026-12-10：**M1 进行中** —— `NOCTALIA_RENDERER=zui` 下真实 bar 与设置
-  向导已由 zui 绘制（矩形/渐变/图片/Cairo 文字），`tools/zui-app-check.sh`
-  无头验证通过。离屏层/模糊/字形 atlas 仍在 M2。详见 `docs/10-m1.md`。
+- 2026-12-10：**M1 完成** —— `NOCTALIA_RENDERER=zui` 下真实 bar 与设置
+  向导已由 zui 绘制（矩形/渐变/图片/共享 glyph atlas 文字），
+  `tools/zui-app-check.sh` 无头验证通过。离屏层/模糊/自定义 GL 节点属于 M2。
+  详见 `docs/10-m1.md`。
 - 已完成的先期工作（在 noctalia fork 上验证过）：内存回收 patch、
   `plugins stats` 计量 —— 见 `docs/04-measurements.md`。

@@ -21,7 +21,7 @@ export XDG_RUNTIME_DIR="$run"
 : > "$run/umbriel.toml"
 cat > "$config_home/noctalia/config.toml" <<'EOF'
 [shell]
-setup_wizard_enabled = false
+setup_wizard_enabled = __SETUP_WIZARD__
 telemetry_enabled = false
 polkit_agent = false
 clipboard_enabled = false
@@ -44,6 +44,7 @@ start = ["launcher", "wallpaper"]
 center = ["clock"]
 end = ["volume", "battery"]
 EOF
+sed -i "s/__SETUP_WIZARD__/${AILUNIA_SETUP_WIZARD:-false}/" "$config_home/noctalia/config.toml"
 
 WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=gles2 WLR_LIBINPUT_NO_DEVICES=1 LIBSEAT_BACKEND=noop \
   umbriel -c "$run/umbriel.toml" >"$run/umbriel.log" 2>&1 &
@@ -77,7 +78,9 @@ if ! kill -0 "$app_pid" 2>/dev/null; then
 fi
 
 WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" umbriel msg cheatsheet-close >/dev/null 2>&1 || true
-sleep 0.3
+sleep 0.5
+WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" umbriel msg cheatsheet-close >/dev/null 2>&1 || true
+sleep 0.5
 WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" grim "$run/shot.png" 2>"$run/grim.log" || true
 
 sleep "$seconds"

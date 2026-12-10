@@ -86,7 +86,7 @@ static void draw_frame(struct app* app) {
   ailunia_zui_frame frame;
   memset(&frame, 0, sizeof(frame));
   const ailunia_zui_color background = {0.02F, 0.03F, 0.06F, 1.0F};
-  const int status = ailunia_zui_submit(app->zui, 0, commands, 3, background, &frame);
+  const int status = ailunia_zui_submit(app->zui, 0, commands, 3, NULL, 0, background, &frame);
   app->last_status = status;
   if (status != AILUNIA_ZUI_OK) {
     fprintf(stderr, "ailunia-zui-smoke: submit failed with status %d\n", status);

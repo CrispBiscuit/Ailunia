@@ -172,6 +172,24 @@ private:
     int pixelYOffset = 0; // from top of full layout, in raster pixels
   };
 
+  struct GlyphAtlasKey {
+    const void* font = nullptr;
+    std::uint32_t glyph = 0;
+    bool operator==(const GlyphAtlasKey&) const noexcept = default;
+  };
+  struct GlyphAtlasKeyHash {
+    std::size_t operator()(const GlyphAtlasKey& key) const noexcept;
+  };
+  struct GlyphAtlasEntry {
+    std::uint32_t page = 0;
+    int x = 0;
+    int y = 0;
+    int width = 0;
+    int height = 0;
+    float bearingX = 0.0F;
+    float bearingY = 0.0F;
+  };
+
   struct CacheEntry {
     std::vector<Tile> tiles;
     int pixelWidth = 0;   // total raster surface pixel width
@@ -202,6 +220,13 @@ private:
   // rasterizes as CAIRO_FORMAT_ARGB32 with `color` as the default ink for
   // color markup and COLR emoji content.
   void rasterizeLayout(float contentScale, PangoLayout* layout, const Color& color, bool tinted, CacheEntry& entry);
+  // Draws the layout as zui glyph-atlas quads when the backend supports it.
+  // Returns false when the caller must fall back to the whole-string texture.
+  bool drawWithGlyphAtlas(
+      float contentScale, float x, float baselineY, std::string_view text, float fontSize, const Color& color,
+      const Mat3& transform, const TextFont& font, float maxWidth, int maxLines, TextAlign align,
+      TextEllipsize ellipsize, bool useMarkup
+  );
   // Extract logical metrics from a laid-out PangoLayout, dividing by PANGO_SCALE and by scale.
   TextMetrics metricsFromLayout(float contentScale, PangoLayout* layout) const;
 
@@ -234,6 +259,7 @@ private:
 
   MetricsMap m_metricsCache;
   mutable FontMetricsMap m_fontMetricsCache;
+  std::unordered_map<GlyphAtlasKey, GlyphAtlasEntry, GlyphAtlasKeyHash> m_glyphAtlasCache;
 
   static constexpr std::size_t kMaxCacheEntries = 512;
   static constexpr std::size_t kMaxCacheBytes = 32 * 1024 * 1024;

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <wayland-client.h>
 
@@ -144,6 +145,8 @@ void ZuiRenderBackend::initialize(GlSharedContext& shared) {
 void ZuiRenderBackend::cleanup() {
   m_textures.cleanup();
   m_commands.clear();
+  m_quads.clear();
+  m_glyphPages.clear();
   m_target = nullptr;
   m_scissorOpen = false;
   m_offscreen = false;
@@ -164,6 +167,7 @@ bool ZuiRenderBackend::beginFrame(RenderTarget& target) {
 
   m_target = surface;
   m_commands.clear();
+  m_quads.clear();
   m_nextTag = 1;
   m_scissorOpen = false;
   m_offscreen = false;
@@ -184,7 +188,7 @@ void ZuiRenderBackend::endFrame(RenderTarget& target) {
     ailunia_zui_frame frame{};
     const int status = ailunia_zui_submit(
         m_target->handle(), now, m_commands.empty() ? nullptr : m_commands.data(), m_commands.size(),
-        toAbiColor(m_background), &frame
+        m_quads.empty() ? nullptr : m_quads.data(), m_quads.size(), toAbiColor(m_background), &frame
     );
     if (status != AILUNIA_ZUI_OK) {
       if (!m_submitErrorLogged) {
@@ -200,6 +204,7 @@ void ZuiRenderBackend::endFrame(RenderTarget& target) {
 
   m_target = nullptr;
   m_commands.clear();
+  m_quads.clear();
 }
 
 RenderGraphicsResetStatus ZuiRenderBackend::graphicsResetStatus() {
@@ -208,7 +213,10 @@ RenderGraphicsResetStatus ZuiRenderBackend::graphicsResetStatus() {
 
 void ZuiRenderBackend::invalidateGpuResources() {}
 
-void ZuiRenderBackend::abandonAfterGraphicsReset() noexcept { m_textures.abandonGpuResources(); }
+void ZuiRenderBackend::abandonAfterGraphicsReset() noexcept {
+  m_textures.abandonGpuResources();
+  m_glyphPages.clear();
+}
 
 std::unique_ptr<RenderSurfaceTarget> ZuiRenderBackend::createSurfaceTarget(wl_surface* surface) {
   return std::make_unique<ZuiSurfaceTarget>(surface);
@@ -487,6 +495,92 @@ void ZuiRenderBackend::drawFramebufferBlur(
   (void)directionX;
   (void)directionY;
   (void)radius;
+}
+
+bool ZuiRenderBackend::glyphAtlasReady() const {
+  if (m_target == nullptr || m_offscreen) {
+    return false;
+  }
+  const char* enabled = std::getenv("NOCTALIA_ZUI_GLYPH_ATLAS");
+  return enabled == nullptr || std::strcmp(enabled, "0") != 0;
+}
+
+std::optional<GlyphAtlasSpot>
+ZuiRenderBackend::uploadGlyphBitmap(int width, int height, const std::uint8_t* rgba, int row) {
+  if (m_target == nullptr || width <= 0 || height <= 0 || rgba == nullptr || row < width * 4) {
+    return std::nullopt;
+  }
+
+  constexpr int kPageSide = 1024;
+  GlyphPage* page = nullptr;
+  for (auto& candidate : m_glyphPages) {
+    if (candidate.x + width + 1 <= kPageSide && candidate.y + candidate.row + height + 1 <= kPageSide) {
+      page = &candidate;
+      break;
+    }
+  }
+
+  if (page == nullptr) {
+    std::uint32_t id = 0;
+    if (ailunia_zui_glyph_page(m_target->handle(), 1, &id) != AILUNIA_ZUI_OK) {
+      return std::nullopt;
+    }
+    m_glyphPages.push_back(GlyphPage{.id = id});
+    page = &m_glyphPages.back();
+  }
+
+  if (page->x + width + 1 > kPageSide) {
+    page->x = 0;
+    page->y += page->row + 1;
+    page->row = 0;
+  }
+  if (page->y + page->row + height + 1 > kPageSide) {
+    std::uint32_t id = 0;
+    if (ailunia_zui_glyph_page(m_target->handle(), 1, &id) != AILUNIA_ZUI_OK) {
+      return std::nullopt;
+    }
+    m_glyphPages.push_back(GlyphPage{.id = id});
+    page = &m_glyphPages.back();
+  }
+
+  ailunia_zui_glyph_update(
+      m_target->handle(), page->id, static_cast<std::uint32_t>(page->x), static_cast<std::uint32_t>(page->y),
+      static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), rgba, static_cast<std::uint32_t>(row)
+  );
+
+  const GlyphAtlasSpot spot{
+      .page = page->id,
+      .x = page->x,
+      .y = page->y,
+  };
+  page->x += width + 1;
+  page->row = std::max(page->row, height);
+  return spot;
+}
+
+void ZuiRenderBackend::drawGlyphAtlas(
+    std::uint32_t page, const GlyphAtlasQuad* quads, std::size_t count, const Color& color, const Mat3& transform
+) {
+  if (m_target == nullptr || m_offscreen || page == 0 || quads == nullptr || count == 0) {
+    return;
+  }
+
+  static_assert(sizeof(ailunia_zui_quad) == sizeof(GlyphAtlasQuad));
+  const auto offset = m_quads.size();
+  const auto* raw = reinterpret_cast<const ailunia_zui_quad*>(quads);
+  m_quads.insert(m_quads.end(), raw, raw + count);
+
+  pushTransform(transform);
+  ailunia_zui_command command{};
+  command.kind = AILUNIA_ZUI_COMMAND_GLYPHS;
+  command.tag = nextTag();
+  command.fill = toAbiColor(color);
+  command.glyph_page = page;
+  command.quad_offset = static_cast<std::uint32_t>(offset);
+  command.quad_count = static_cast<std::uint32_t>(count);
+  command.opacity = 1.0F;
+  append(command);
+  popGroup();
 }
 
 float ZuiRenderBackend::logicalWidth() const noexcept {

@@ -28,11 +28,14 @@ zig build smoke           # 构建 C 版矩形冒烟程序
   `ailunia_zui_submit()`；Zig 侧不回调 C++。
 - zui 拥有像素与 GPU 资源；C++ 只持有不透明 `ailunia_zui*`。
 - 颜色是直通（非预乘）RGBA，逻辑像素，原点左上。
-- 目前实现 `BOX`（实心/线性渐变/圆角/边框）、`PICTURE`、`PUSH`、`POP`；
-  `SHADOW/GLYPHS/PATH` 已预留，收到时返回
+- 目前实现 `BOX`（实心/线性渐变/圆角/边框）、`PICTURE`、`GLYPHS`、
+  `PUSH`、`POP`；`SHADOW/PATH` 已预留，收到时返回
   `AILUNIA_ZUI_ERROR_UNSUPPORTED`（仍会绘制已支持的部分）。
 - 图片走 `ailunia_zui_picture()` 上传预乘 RGBA8，`PICTURE` 命令只带 key；
   `ailunia_zui_picture_present()` 用于图集淘汰后重传。
+- 文本走 `ailunia_zui_glyph_page()` + `ailunia_zui_glyph_update()` 写入共享
+  glyph page，`GLYPHS` 命令携带 `ailunia_zui_quad[]`（dest 逻辑坐标，source
+  页内像素）；一帧的 quad 平铺数组通过 `ailunia_zui_submit()` 一次传入。
 
 `PUSH` 的 `transform` 是 `[a b c d e f]` 2×3 列主序；`tag` 传给 zui 的
 scene diff，同一父组下的 tag 必须稳定且唯一。`tag = 0` 合法但不参与动效。
@@ -57,7 +60,7 @@ WAYLAND_DISPLAY=wayland-1 ./zig-out/bin/ailunia-zui-smoke --seconds 3
 `declare_dependency(link_with: ...)` 链进 `noctalia`。关闭：
 `meson configure build -Dzui=false`。
 
-`noctalia --version` 会附加 `[zui 0.1.2 / ailunia-zui 0.2.0]`，用于确认
+`noctalia --version` 会附加 `[zui 0.1.2 / ailunia-zui 0.3.0]`，用于确认
 链接的是同一份 shim。
 
 真实表面：`NOCTALIA_RENDERER=zui ./build/noctalia`，或

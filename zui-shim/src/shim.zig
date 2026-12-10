@@ -11,9 +11,9 @@ const zui = @import("zui");
 // defaults; it lives here so the shim, not the vendored zui, owns the choice.
 pub const zui_features: zui.Features = .{};
 
-pub const version: [:0]const u8 = "0.2.0";
+pub const version: [:0]const u8 = "0.3.0";
 pub const zui_version: [:0]const u8 = "0.1.2";
-pub const abi_version: u32 = 2;
+pub const abi_version: u32 = 3;
 
 const Status = struct {
     const ok: c_int = 0;
@@ -63,6 +63,11 @@ const CFrame = extern struct {
     draws: u32,
 };
 
+const CQuad = extern struct {
+    dest: CRect,
+    source: CRect,
+};
+
 const CCommand = extern struct {
     kind: u32,
     tag: u32,
@@ -83,13 +88,17 @@ const CCommand = extern struct {
     stop_color: [4]CColor,
     fit: u32,
     key: [40]u8,
-    reserved: [2]u32,
+    glyph_page: u32,
+    quad_offset: u32,
+    quad_count: u32,
+    reserved: u32,
 };
 
 const command_box: u32 = 0;
 const command_push: u32 = 1;
 const command_pop: u32 = 2;
 const command_picture: u32 = 4;
+const command_glyphs: u32 = 5;
 
 const flag_has_clip: u32 = 1;
 const flag_has_edge: u32 = 2;
@@ -104,7 +113,8 @@ comptime {
     std.debug.assert(@sizeOf(CColor) == 16);
     std.debug.assert(@sizeOf(CRadii) == 16);
     std.debug.assert(@sizeOf(CFrame) == 12);
-    std.debug.assert(@sizeOf(CCommand) == 272);
+    std.debug.assert(@sizeOf(CQuad) == 32);
+    std.debug.assert(@sizeOf(CCommand) == 280);
     std.debug.assert(@offsetOf(CCommand, "rect") == 8);
     std.debug.assert(@offsetOf(CCommand, "transform") == 80);
     std.debug.assert(@offsetOf(CCommand, "clip") == 104);
@@ -112,6 +122,7 @@ comptime {
     std.debug.assert(@offsetOf(CCommand, "fill_kind") == 128);
     std.debug.assert(@offsetOf(CCommand, "fit") == 220);
     std.debug.assert(@offsetOf(CCommand, "key") == 224);
+    std.debug.assert(@offsetOf(CCommand, "glyph_page") == 264);
 }
 
 const SharedAtlas = struct {
@@ -242,6 +253,23 @@ fn addPicture(scene: *zui.Scene, command: *const CCommand) void {
     } });
 }
 
+fn addGlyphs(scene: *zui.Scene, command: *const CCommand, quads: []const CQuad) void {
+    if (command.quad_count == 0) {
+        return;
+    }
+    const start: usize = command.quad_offset;
+    const end = start + command.quad_count;
+    if (end > quads.len) {
+        return;
+    }
+    const zquads: []const zui.Quad = @ptrCast(quads[start..end]);
+    scene.item(command.tag, .{ .glyphs = .{
+        .page = command.glyph_page,
+        .quads = zquads,
+        .color = toColor(command.fill),
+    } });
+}
+
 fn addPush(scene: *zui.Scene, command: *const CCommand) void {
     var group: zui.Group = .{
         .transform = command.transform,
@@ -350,6 +378,8 @@ pub export fn ailunia_zui_submit(
     now_ns: u64,
     commands: ?[*]const CCommand,
     count: usize,
+    quads: ?[*]const CQuad,
+    quad_count: usize,
     background: CColor,
     out_frame: ?*CFrame,
 ) callconv(.c) c_int {
@@ -357,6 +387,10 @@ pub export fn ailunia_zui_submit(
     if (count > 0 and commands == null) {
         return Status.invalid_argument;
     }
+    if (quad_count > 0 and quads == null) {
+        return Status.invalid_argument;
+    }
+    const quad_slice: []const CQuad = if (quads) |q| q[0..quad_count] else &.{};
 
     const scene = handle.canvas.scene(0);
     scene.begin();
@@ -375,6 +409,7 @@ pub export fn ailunia_zui_submit(
                     }
                     addPicture(scene, command);
                 },
+                command_glyphs => addGlyphs(scene, command, quad_slice),
                 else => supported = false,
             }
         }
@@ -435,6 +470,30 @@ pub export fn ailunia_zui_picture(
     return Status.ok;
 }
 
+pub export fn ailunia_zui_glyph_page(self: ?*Handle, colored: c_int, out_page: ?*u32) callconv(.c) c_int {
+    const handle = self orelse return Status.invalid_argument;
+    const page = handle.canvas.atlas.glyphPage(colored != 0) orelse return Status.unavailable;
+    if (out_page) |out| out.* = page;
+    return Status.ok;
+}
+
+pub export fn ailunia_zui_glyph_update(
+    self: ?*Handle,
+    page: u32,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    pixels: ?[*]const u8,
+    row: u32,
+) callconv(.c) void {
+    const handle = self orelse return;
+    const data = pixels orelse return;
+    if (width == 0 or height == 0 or row == 0) return;
+    const len = @as(usize, row) * @as(usize, height);
+    handle.canvas.atlas.glyphUpdate(page, x, y, width, height, data[0..len], row);
+}
+
 pub export fn ailunia_zui_picture_drop(self: ?*Handle, key: ?[*:0]const u8) callconv(.c) void {
     const handle = self orelse return;
     const key_ptr = key orelse return;
@@ -452,7 +511,8 @@ pub export fn ailunia_zui_now_ns() callconv(.c) u64 {
 }
 
 test "C ABI sizes match the public header" {
-    try std.testing.expectEqual(@as(usize, 272), @sizeOf(CCommand));
+    try std.testing.expectEqual(@as(usize, 280), @sizeOf(CCommand));
+    try std.testing.expectEqual(@as(usize, 32), @sizeOf(CQuad));
     try std.testing.expectEqual(@as(usize, 12), @sizeOf(CFrame));
     try std.testing.expectEqual(@as(usize, 12), @sizeOf(CSize));
 }

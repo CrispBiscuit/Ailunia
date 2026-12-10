@@ -20,7 +20,7 @@
 extern "C" {
 #endif
 
-#define AILUNIA_ZUI_ABI_VERSION 2u
+#define AILUNIA_ZUI_ABI_VERSION 3u
 
 #define AILUNIA_ZUI_OK 0
 #define AILUNIA_ZUI_ERROR_UNAVAILABLE 1
@@ -88,6 +88,13 @@ typedef struct ailunia_zui_radii {
   float bottom_left;
 } ailunia_zui_radii;
 
+/* One glyph quad: dest is logical, source is in the glyph page. */
+typedef struct ailunia_zui_quad {
+  ailunia_zui_rect dest;
+  ailunia_zui_rect source;
+} ailunia_zui_quad;
+
+
 typedef struct ailunia_zui_frame {
   /* 1 if the surface was ready and a frame was submitted. */
   uint8_t drawn;
@@ -122,7 +129,10 @@ typedef struct ailunia_zui_command {
   ailunia_zui_color stop_color[4];
   uint32_t fit; /* PICTURE: FILL/COVER/CONTAIN */
   char key[40]; /* PICTURE: NUL-terminated zui picture key */
-  uint32_t reserved[2];
+  uint32_t glyph_page; /* GLYPHS: zui glyph page id */
+  uint32_t quad_offset; /* GLYPHS: first quad in the submit quad array */
+  uint32_t quad_count;
+  uint32_t reserved;
 } ailunia_zui_command;
 
 const char* ailunia_zui_version(void);
@@ -156,7 +166,15 @@ int32_t ailunia_zui_picture_present(ailunia_zui* self, const char* key);
  */
 int32_t ailunia_zui_submit(
     ailunia_zui* self, uint64_t now_ns, const ailunia_zui_command* commands, size_t count,
-    ailunia_zui_color background, ailunia_zui_frame* out_frame);
+    const ailunia_zui_quad* quads, size_t quad_count, ailunia_zui_color background,
+    ailunia_zui_frame* out_frame);
+
+/* Allocates a glyph page (1024x1024) and returns its id in out_page. */
+int32_t ailunia_zui_glyph_page(ailunia_zui* self, int colored, uint32_t* out_page);
+/* Writes an RGBA8 (premultiplied) glyph bitmap into a page. */
+void ailunia_zui_glyph_update(
+    ailunia_zui* self, uint32_t page, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+    const uint8_t* pixels, uint32_t row);
 
 /* Monotonic clock used by zui frames and animations, in nanoseconds. */
 uint64_t ailunia_zui_now_ns(void);
