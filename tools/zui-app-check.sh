@@ -113,8 +113,15 @@ fi
 plugins_enabled='["local/liuguang"]'
 desktop_widgets_enabled=false
 case "${AILUNIA_SURFACE:-}" in
-  plugin-panel|plugin-layer)
+  plugin-panel)
     plugins_enabled='["local/liuguang", "local/ailunia-fixture"]'
+    ;;
+  plugin-layer)
+    if [ -n "${AILUNIA_PLUGIN_ID:-}" ]; then
+      plugins_enabled="[\"$AILUNIA_PLUGIN_ID\"]"
+    else
+      plugins_enabled='["local/liuguang", "local/ailunia-fixture"]'
+    fi
     ;;
   plugin-custom)
     if [ -n "${AILUNIA_PLUGIN_ID:-}" ]; then
@@ -127,7 +134,11 @@ case "${AILUNIA_SURFACE:-}" in
     fi
     ;;
   plugin-desktop-widget)
-    plugins_enabled='["local/liuguang", "local/ailunia-fixture"]'
+    if [ -n "${AILUNIA_PLUGIN_ID:-}" ]; then
+      plugins_enabled="[\"$AILUNIA_PLUGIN_ID\"]"
+    else
+      plugins_enabled='["local/liuguang", "local/ailunia-fixture"]'
+    fi
     desktop_widgets_enabled=true
     ;;
   plugin-wallpaper-mask)

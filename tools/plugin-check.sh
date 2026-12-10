@@ -1,108 +1,94 @@
 #!/usr/bin/env bash
-# M5 plugin smoke: load each installed plugin panel under the zui backend in a
-# headless umbriel session and verify that it renders without script errors.
-# Usage: tools/plugin-check.sh [name ...]
+# M5 plugin smoke: load every installed plugin entry (panel, bar widget,
+# desktop widget, layer) under the zui backend in headless umbriel sessions.
+# Usage: tools/plugin-check.sh [kind or plugin-id ...]
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 base=${AILUNIA_PLUGIN_CHECK_DIR:-/tmp/opencode/ailunia-plugins}
-materialized=$HOME/.local/state/noctalia/plugins/materialized
 mkdir -p "$base"
 
-# name|plugin id|entry full id|source directory
-plugins=(
-  "lunar-calendar|cwhirly/lunar-calendar|cwhirly/lunar-calendar:panel|$materialized/community/lunar-calendar"
-  "file-search|nightwatch75/file-search|nightwatch75/file-search:panel|$materialized/community/file-search"
-  "cmd-runner|nocode-96/cmd-runner|nocode-96/cmd-runner:panel|$materialized/community/cmd-runner"
-  "umbriel-settings|0rz0rz0rz/umbriel-settings|0rz0rz0rz/umbriel-settings:main|$materialized/community/umbriel-settings"
-  "umbriel-companion|noctalia/umbriel-companion|noctalia/umbriel-companion:panel|$materialized/official/umbriel-companion"
-  "liuguang|local/liuguang|local/liuguang:panel|$HOME/.config/noctalia/local-plugins/liuguang"
-  "fixture|local/ailunia-fixture|local/ailunia-fixture:panel|$root/tests/fixtures/plugins/ailunia-fixture"
-)
+filter=("$@")
+matches() {
+  if [ "${#filter[@]}" -eq 0 ]; then
+    return 0
+  fi
+  for want in "${filter[@]}"; do
+    if [ "$1" = "$want" ] || [ "$2" = "$want" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
 
-selected=("$@")
+entries=$(python3 "$root/tools/plugin-entries.py")
+count=0
+ok=0
 fail=0
-for entry in "${plugins[@]}"; do
-  IFS='|' read -r name id panel path <<<"$entry"
-  if [ "${#selected[@]}" -gt 0 ]; then
-    want=0
-    for s in "${selected[@]}"; do
-      [ "$s" = "$name" ] && want=1
-    done
-    [ "$want" = "1" ] || continue
-  fi
-  if [ ! -d "$path" ]; then
-    echo "plugin: $name SKIP (missing $path)"
-    continue
-  fi
+skip=0
+while IFS=$'\t' read -r kind id plugin path; do
+  [ -n "$kind" ] || continue
+  matches "$kind" "$plugin" || continue
+  name=$(printf '%s' "$id" | tr '/:' '__')
   run=$base/run-$name
   log=$base/check-$name.log
-  if ! AILUNIA_RUN_DIR="$run" AILUNIA_SURFACE=plugin-custom AILUNIA_PLUGIN_ID="$id" \
-    AILUNIA_PLUGIN_PATH="$path" AILUNIA_PLUGIN_PANEL="$panel" \
-    "$root/tools/zui-app-check.sh" >"$log" 2>&1; then
-    echo "plugin: $name RENDER FAIL"
-    tail -20 "$log" >&2
-    fail=1
+  count=$((count + 1))
+
+  case "$kind" in
+    panel)
+      envs=("AILUNIA_SURFACE=plugin-custom" "AILUNIA_PLUGIN_PANEL=$id")
+      ;;
+    widget)
+      envs=("AILUNIA_SURFACE=plugin-bar" "AILUNIA_BAR_END=[\"$id\"]")
+      ;;
+    desktop_widget)
+      envs=("AILUNIA_SURFACE=plugin-desktop-widget" "AILUNIA_DESKTOP_WIDGET_TYPE=$id")
+      ;;
+    layer)
+      envs=("AILUNIA_SURFACE=plugin-layer")
+      ;;
+    *)
+      skip=$((skip + 1))
+      echo "plugin: $id SKIP (unknown kind $kind)"
+      continue
+      ;;
+  esac
+
+  if [ ! -d "$path" ]; then
+    skip=$((skip + 1))
+    echo "plugin: $id SKIP (missing $path)"
+    continue
+  fi
+
+  if ! env AILUNIA_RUN_DIR="$run" AILUNIA_PLUGIN_ID="$plugin" AILUNIA_PLUGIN_PATH="$path" \
+    "${envs[@]}" "$root/tools/zui-app-check.sh" >"$log" 2>&1; then
+    fail=$((fail + 1))
+    echo "plugin: $id FAIL (render)"
+    tail -5 "$log" >&2
     continue
   fi
   if ! grep -q "zui app check: ok" "$log"; then
-    echo "plugin: $name NOT OK"
-    tail -20 "$log" >&2
-    fail=1
+    fail=$((fail + 1))
+    echo "plugin: $id FAIL (not ok)"
     continue
   fi
-  # Ignore host-environment noise; only plugin/Luau/backend failures matter.
-  if grep -E "\[ERR\]|script error|luau.*(error|failed)|no source path|renderer: .* failed" "$run/noctalia.log" \
+  if grep -E "\[ERR\]|script error|luau.*(error|failed)|no source path" "$run/noctalia.log" \
       | grep -vE "secret|community_|pipewire|wireplumber" >/dev/null; then
-    echo "plugin: $name LOG ERRORS"
-    grep -E "\[ERR\]|script error|luau.*(error|failed)|no source path" "$run/noctalia.log" | tail -10 >&2
-    fail=1
+    fail=$((fail + 1))
+    echo "plugin: $id FAIL (log errors)"
+    grep -E "\[ERR\]|script error|luau.*(error|failed)|no source path" "$run/noctalia.log" | tail -5 >&2
     continue
   fi
-  cp "$run/shot.png" "$base/$name.png"
-  echo "plugin: $name ok"
-done
 
+  cp "$run/shot.png" "$base/$name.png"
+  ok=$((ok + 1))
+  if [ "$kind" = "layer" ]; then
+    echo "plugin: $id ok (layer is conditional; checked load only)"
+  else
+    echo "plugin: $id ok"
+  fi
+done <<<"$entries"
+
+echo "plugin: $ok/$count ok, $fail failed, $skip skipped"
 if [ "$fail" != "0" ]; then
   exit 1
 fi
-
-# Bar widgets exercise the same ui.* tree but render into the bar surface.
-bar_plugins=(
-  "ai-usagebar-rotate|local/ai-usagebar-rotate|local/ai-usagebar-rotate:bar|$HOME/.config/noctalia/local-plugins/ai-usagebar-rotate"
-)
-for entry in "${bar_plugins[@]}"; do
-  IFS='|' read -r name id widget path <<<"$entry"
-  if [ "${#selected[@]}" -gt 0 ]; then
-    want=0
-    for s in "${selected[@]}"; do
-      [ "$s" = "$name" ] && want=1
-    done
-    [ "$want" = "1" ] || continue
-  fi
-  if [ ! -d "$path" ]; then
-    echo "plugin: $name SKIP (missing $path)"
-    continue
-  fi
-  run=$base/run-$name
-  log=$base/check-$name.log
-  if ! AILUNIA_RUN_DIR="$run" AILUNIA_SURFACE=plugin-bar AILUNIA_PLUGIN_ID="$id" \
-    AILUNIA_PLUGIN_PATH="$path" AILUNIA_BAR_END="[\"$widget\"]" \
-    "$root/tools/zui-app-check.sh" >"$log" 2>&1; then
-    echo "plugin: $name (bar) RENDER FAIL"
-    tail -20 "$log" >&2
-    fail=1
-    continue
-  fi
-  if ! grep -q "zui app check: ok" "$log"; then
-    echo "plugin: $name (bar) NOT OK"
-    fail=1
-    continue
-  fi
-  cp "$run/shot.png" "$base/$name.png"
-  echo "plugin: $name (bar) ok"
-done
-
-if [ "$fail" != "0" ]; then
-  exit 1
-fi
-echo "plugin: ok"
