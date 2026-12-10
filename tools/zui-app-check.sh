@@ -49,6 +49,10 @@ enabled = __BACKDROP__
 blur_intensity = 0.5
 tint_intensity = 0.1
 
+[shell.screen_corners]
+enabled = __SCREEN_CORNERS__
+size = 24
+
 [bar.main]
 layer = "top"
 position = "top"
@@ -80,6 +84,7 @@ sed -i -e "s/__SETUP_WIZARD__/${AILUNIA_SETUP_WIZARD:-false}/" \
   -e "s|__WALLPAPER_DIR__|$run/wallpapers|" \
   -e "s|__LOCK_WALLPAPER__|${AILUNIA_LOCK_WALLPAPER:-${AILUNIA_WALLPAPER:-$root/noctalia/assets/noctalia-wallpaper.png}}|" \
   -e "s/__BACKDROP__/${AILUNIA_BACKDROP:-false}/" \
+  -e "s/__SCREEN_CORNERS__/${AILUNIA_SCREEN_CORNERS:-false}/" \
   "$config_home/noctalia/config.toml"
 
 WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=gles2 WLR_LIBINPUT_NO_DEVICES=1 LIBSEAT_BACKEND=noop \
@@ -178,6 +183,13 @@ case "${AILUNIA_SURFACE:-}" in
   session)
     ipc panel-open session
     sleep 1
+    ;;
+  desktop-editor)
+    ipc desktop-widgets-edit
+    sleep 1
+    ;;
+  screen-corners)
+    sleep 0.2
     ;;
 esac
 

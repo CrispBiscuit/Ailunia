@@ -1,5 +1,6 @@
 #pragma once
 
+#include "render/core/texture_handle.h"
 #include "render/scene/custom_draw_node.h"
 #include "shell/render/shell_render_styles.h"
 
@@ -42,5 +43,12 @@ public:
   void draw(RenderBackend& backend, const CustomDrawContext& context) const override;
 
 private:
+  void ensureFallback(RenderBackend& backend, const CustomDrawContext& context) const;
+
   ScreenCornerStyle m_style;
+  mutable TextureHandle m_fallbackTexture;
+  mutable RenderBackend* m_fallbackBackend = nullptr;
+  mutable int m_fallbackWidth = 0;
+  mutable int m_fallbackHeight = 0;
+  mutable ScreenCornerStyle m_fallbackStyle;
 };

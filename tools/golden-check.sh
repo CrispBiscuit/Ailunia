@@ -25,7 +25,7 @@ fi
 mkdir -p "$base" /tmp/opencode
 
 check() {
-  local name=$1 scale=$2 lock=$3 baseline=$4 crop=$5 surface=${6:-}
+  local name=$1 scale=$2 lock=$3 baseline=$4 crop=$5 surface=${6:-} screen_corners=${7:-false}
   local run=$base/run-$name-$$ log=$base/check-$name.log
   local -a env_args=(
     "AILUNIA_RUN_DIR=$run"
@@ -40,6 +40,9 @@ check() {
   fi
   if [ -n "$surface" ]; then
     env_args+=("AILUNIA_SURFACE=$surface")
+  fi
+  if [ "$screen_corners" = "true" ]; then
+    env_args+=("AILUNIA_SCREEN_CORNERS=true")
   fi
 
   env "${env_args[@]}" "$root/tools/zui-app-check.sh" >"$log" 2>&1 || {
@@ -102,5 +105,8 @@ check osd "" 0 "$root/tests/golden/osd.png" "480,30,800,120" osd
 check clipboard "" 0 "$root/tests/golden/clipboard.png" "270,70,1010,650" clipboard
 check wallpaper "" 0 "$root/tests/golden/wallpaper.png" "150,48,1130,720" wallpaper
 check session "" 0 "$root/tests/golden/session.png" "225,48,1055,185" session
+check desktop-editor "" 0 "$root/tests/golden/desktop-editor.png" "0,50,1280,720" desktop-editor
+check screen-corners-tl "" 0 "$root/tests/golden/screen-corners-tl.png" "0,0,64,64" screen-corners true
+check screen-corners-br "" 0 "$root/tests/golden/screen-corners-br.png" "1216,656,1280,720" screen-corners true
 
 echo "golden: ok"
