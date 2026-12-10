@@ -31,6 +31,9 @@ check() {
     if [ -n "$surface" ]; then
       args+=("AILUNIA_SURFACE=$surface")
     fi
+    if [ "$surface" = "plugin-wallpaper-mask" ]; then
+      args+=("AILUNIA_DESKTOP_WIDGET_TYPE=local/ailunia-fixture:mask")
+    fi
     if [ -n "$scale" ]; then
       args+=("AILUNIA_SCALE=$scale")
     fi
@@ -71,5 +74,6 @@ check bar-1.5x "0,0,1280,60" "" 1.5
 check launcher "260,50,1020,300" launcher
 check settings "0,50,1280,720" settings
 check plugin-panel "360,50,920,450" plugin-panel
+check plugin-wallpaper-mask "360,150,920,570" plugin-wallpaper-mask
 
 echo "parity: ok"

@@ -93,6 +93,11 @@ void main() {
             bool colored = (o.flags & flag_colored) != 0u;
             vec4 tint = colored ? texel * unpackUnorm4x8(o.fill).a : paint(o, size) * texel.r;
             color = tint * inside.x * inside.y;
+        } else if (o.kind == kind_erase) {
+            // Destination-out: only alpha matters; bypass the node opacity so a
+            // fading overlay cannot make the erase a no-op.
+            result = vec4(0.0, 0.0, 0.0, max(texel.a, texel.r));
+            return;
         } else {
             color = texel * cover(d);
         }

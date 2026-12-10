@@ -130,6 +130,10 @@ case "${AILUNIA_SURFACE:-}" in
     plugins_enabled='["local/liuguang", "local/ailunia-fixture"]'
     desktop_widgets_enabled=true
     ;;
+  plugin-wallpaper-mask)
+    plugins_enabled='["local/liuguang", "local/ailunia-fixture"]'
+    desktop_widgets_enabled=true
+    ;;
 esac
 sed -i -e "s/__SETUP_WIZARD__/${AILUNIA_SETUP_WIZARD:-false}/" \
   -e "s|__BAR_CENTER__|$bar_center|" -e "s|__BAR_END__|$bar_end|" \
@@ -180,7 +184,9 @@ EOF
 XDG_CONFIG_HOME="$config_home" XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$run/cache" \
   XDG_DATA_HOME="$run/data" XDG_DATA_DIRS="$run/share:/usr/share:/run/current-system/sw/share" \
   WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" \
-  NOCTALIA_RENDERER="${AILUNIA_RENDERER:-zui}" dbus-run-session -- "$bin" \
+  NOCTALIA_RENDERER="${AILUNIA_RENDERER:-zui}" \
+  AILUNIA_MASK_WALLPAPER="${AILUNIA_MASK_WALLPAPER:-$root/noctalia/assets/noctalia-wallpaper.png}" \
+  dbus-run-session -- "$bin" \
   >"$run/noctalia.log" 2>&1 &
 app_pid=$!
 
@@ -278,6 +284,9 @@ case "${AILUNIA_SURFACE:-}" in
     ;;
   plugin-desktop-widget)
     sleep 5
+    ;;
+  plugin-wallpaper-mask)
+    sleep 8
     ;;
 esac
 

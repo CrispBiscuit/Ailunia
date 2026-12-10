@@ -50,6 +50,7 @@ pub const Pipelines = struct {
     filter_layout: vk.VkPipelineLayout = null,
     glass_layout: vk.VkPipelineLayout = null,
     program_pipeline: vk.VkPipeline = null,
+    erase_pipeline: vk.VkPipeline = null,
     filter_pipeline: vk.VkPipeline = null,
     glass_pipeline: vk.VkPipeline = null,
     sampler: vk.VkSampler = null,
@@ -139,6 +140,7 @@ pub const Pipelines = struct {
         const d = &device.d;
         const h = device.handle;
         if (self.program_pipeline != null) d.vkDestroyPipeline(h, self.program_pipeline, null);
+        if (self.erase_pipeline != null) d.vkDestroyPipeline(h, self.erase_pipeline, null);
         if (self.filter_pipeline != null) d.vkDestroyPipeline(h, self.filter_pipeline, null);
         if (self.glass_pipeline != null) d.vkDestroyPipeline(h, self.glass_pipeline, null);
         if (self.sampler != null) d.vkDestroySampler(h, self.sampler, null);
@@ -201,6 +203,16 @@ pub const Pipelines = struct {
         return self.program_pipeline;
     }
 
+    // Destination-out pipeline: keeps the destination where the source alpha is
+    // zero and clears it where the coverage is opaque. Used by wallpaper masks.
+    pub fn erase(self: *Pipelines) !vk.VkPipeline {
+        if (self.erase_pipeline == null) {
+            const list = vk.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+            self.erase_pipeline = try self.buildBlend("zui", self.program_layout, list, true);
+        }
+        return self.erase_pipeline;
+    }
+
     pub fn filter(self: *Pipelines) !vk.VkPipeline {
         if (self.filter_pipeline == null) {
             const strip = vk.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
@@ -213,7 +225,7 @@ pub const Pipelines = struct {
         if (comptime !features.needs_glass_pipeline) return error.VulkanFailed;
         if (self.glass_pipeline == null) {
             const strip = vk.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
-            self.glass_pipeline = try self.buildPair("filter", "glass", self.glass_layout, strip);
+            self.glass_pipeline = try self.buildPair("filter", "glass", self.glass_layout, strip, false);
         }
         return self.glass_pipeline;
     }
@@ -224,7 +236,17 @@ pub const Pipelines = struct {
         pipeline_layout: vk.VkPipelineLayout,
         topology: vk.VkPrimitiveTopology,
     ) !vk.VkPipeline {
-        return self.buildPair(name, name, pipeline_layout, topology);
+        return self.buildBlend(name, pipeline_layout, topology, false);
+    }
+
+    fn buildBlend(
+        self: *Pipelines,
+        comptime name: []const u8,
+        pipeline_layout: vk.VkPipelineLayout,
+        topology: vk.VkPrimitiveTopology,
+        destination_out: bool,
+    ) !vk.VkPipeline {
+        return self.buildPair(name, name, pipeline_layout, topology, destination_out);
     }
 
     fn buildPair(
@@ -233,6 +255,7 @@ pub const Pipelines = struct {
         comptime frag: []const u8,
         pipeline_layout: vk.VkPipelineLayout,
         topology: vk.VkPrimitiveTopology,
+        destination_out: bool,
     ) !vk.VkPipeline {
         const device = self.device;
         const d = &device.d;
@@ -275,10 +298,10 @@ pub const Pipelines = struct {
         };
         const attachment = vk.VkPipelineColorBlendAttachmentState{
             .blendEnable = 1,
-            .srcColorBlendFactor = vk.VK_BLEND_FACTOR_ONE,
+            .srcColorBlendFactor = if (destination_out) vk.VK_BLEND_FACTOR_ZERO else vk.VK_BLEND_FACTOR_ONE,
             .dstColorBlendFactor = vk.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
             .colorBlendOp = vk.VK_BLEND_OP_ADD,
-            .srcAlphaBlendFactor = vk.VK_BLEND_FACTOR_ONE,
+            .srcAlphaBlendFactor = if (destination_out) vk.VK_BLEND_FACTOR_ZERO else vk.VK_BLEND_FACTOR_ONE,
             .dstAlphaBlendFactor = vk.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
             .alphaBlendOp = vk.VK_BLEND_OP_ADD,
             .colorWriteMask = 0xf,

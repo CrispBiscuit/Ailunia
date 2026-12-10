@@ -37,6 +37,8 @@ extern "C" {
 #define AILUNIA_ZUI_COMMAND_PICTURE 4u
 #define AILUNIA_ZUI_COMMAND_GLYPHS 5u
 #define AILUNIA_ZUI_COMMAND_PATH 6u
+/* Destination-out picture: alpha coverage is removed from the target. */
+#define AILUNIA_ZUI_COMMAND_ERASE 7u
 
 /* Command flags. */
 #define AILUNIA_ZUI_FLAG_HAS_CLIP 1u

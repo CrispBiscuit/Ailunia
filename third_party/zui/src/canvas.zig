@@ -1142,7 +1142,7 @@ pub const Canvas = struct {
         try s.steps(area, from, &c.steps);
         const base = c.stores[@backingInt(Record.instances)].base[index];
         for (c.steps.items[mark..]) |step| {
-            const range = switch (step) { .draw => |r| r, .layer, .backdrop => continue };
+            const range = switch (step) { .draw => |r| r, .erase => |r| r, .layer, .backdrop => continue };
             if (range.count == 0) continue;
             var p: usize = range.first >> 8;
             const last = @as(usize, range.first) + range.count - 1;
@@ -1519,6 +1519,14 @@ pub const Canvas = struct {
                 d.vkCmdDraw(pass.buffer, 6, range.count, 0, base + range.first);
                 shown.instances += range.count;
                 shown.draws += 1;
+            },
+            .erase => |range| {
+                const graphics = vk.VK_PIPELINE_BIND_POINT_GRAPHICS;
+                d.vkCmdBindPipeline(pass.buffer, graphics, try c.pipelines.erase());
+                d.vkCmdDraw(pass.buffer, 6, range.count, 0, base + range.first);
+                shown.instances += range.count;
+                shown.draws += 1;
+                try c.program(pass);
             },
             .layer => |at| {
                 const n = s.now.nodes.items[at];

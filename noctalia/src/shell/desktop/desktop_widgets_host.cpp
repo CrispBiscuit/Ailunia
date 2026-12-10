@@ -143,7 +143,11 @@ void DesktopWidgetsHost::validateWallpaperMask(const std::string& outputName) {
     }
   }
 
-  kLog.warn("rejected wallpaper mask with invalid source dimensions for {}", outputName);
+  kLog.warn(
+      "rejected wallpaper mask with invalid source dimensions for {} (mask {}x{} wallpaper {}x{})", outputName,
+      loaded.mask.texture().sourceWidth, loaded.mask.texture().sourceHeight,
+      loaded.wallpaper.texture().sourceWidth, loaded.wallpaper.texture().sourceHeight
+  );
   m_wallpaperMasks.erase(it);
 }
 

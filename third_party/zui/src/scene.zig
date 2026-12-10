@@ -13,7 +13,7 @@ pub const none: u16 = 0xffff;
 const varied: u16 = none - 1;
 const identity = [6]f32{ 1, 0, 0, 1, 0, 0 };
 
-pub const Kind = enum(u8) { box, shadow, mask, picture };
+pub const Kind = enum(u8) { box, shadow, mask, picture, erase };
 const flag_gradient: u8 = 1;
 const flag_colored: u8 = 2;
 
@@ -40,7 +40,8 @@ pub const MotionRecord = extern struct {
     from: [2]f32, velocity: [2]f32, to: [2]f32, spare: [2]f32 = .{ 0, 0 },
     start: f32, duration: f32, property: u8, curve: u8, next: u16, cycle: u32 = 0, params: [4]f32,
 };
-pub const Step = union(enum) { draw: struct { first: u32, count: u32 }, layer: u16, backdrop: u16 };
+pub const Range = struct { first: u32, count: u32 };
+pub const Step = union(enum) { draw: Range, erase: Range, layer: u16, backdrop: u16 };
 
 const Entry = struct { bounds: Rect, hash: u64, first: u32, count: u16, group: u16 };
 
@@ -535,8 +536,15 @@ pub const Scene = struct {
             }
             const hit = meets(if (direct) e.bounds else boundsOf(delta, e.bounds), box);
             if (hit) {
-                const last = e.first + e.count - 1;
-                if (run) |*r| r[1] = last else run = .{ e.first, last };
+                if (e.count == 1 and s.now.instances.items[e.first].kind == .erase) {
+                    // Erase items need the destination-out pipeline, so they end
+                    // the current alpha-blended run and draw on their own.
+                    try s.flush(out, &run);
+                    try out.append(s.gpa, .{ .erase = .{ .first = e.first, .count = e.count } });
+                } else {
+                    const last = e.first + e.count - 1;
+                    if (run) |*r| r[1] = last else run = .{ e.first, last };
+                }
             }
             at += 1;
         }
@@ -954,7 +962,7 @@ pub const Scene = struct {
                 rect.x += (p.rect.w - rect.w) / 2; rect.y += (p.rect.h - rect.h) / 2;
             },
         }
-        const slot = try s.put(.picture, rect, p.alpha);
+        const slot = try s.put(if (p.erase) .erase else .picture, rect, p.alpha);
         slot.radii = toHalf(p.radii);
         slot.texture = found.texture;
         slot.layer = found.layer;

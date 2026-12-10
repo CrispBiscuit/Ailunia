@@ -72,6 +72,8 @@ pub const Item = union(enum) {
         radii: [4]f32 = @splat(0),
         alpha: f32 = 1,
         flip_y: bool = false,
+        // Destination-out coverage (wallpaper masks) instead of normal alpha.
+        erase: bool = false,
     },
     glyphs: struct { page: u32, quads: []const Quad, color: Color },
     path: Path,

@@ -30,6 +30,12 @@ margins = { left = 24, bottom = 24 }
 id = "widget"
 entry = "desktop.luau"
 
+# Wallpaper-mask fixture: the widget erases a hole in its own background with
+# noctalia.setWallpaperMask, exercising zui's DestinationOut pipeline.
+[[desktop_widget]]
+id = "mask"
+entry = "mask.luau"
+
 # Deterministic panel used by AILUNIA_SURFACE=plugin-panel and the golden gate.
 [[panel]]
 id = "panel"

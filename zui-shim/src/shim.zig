@@ -99,6 +99,7 @@ const command_push: u32 = 1;
 const command_pop: u32 = 2;
 const command_picture: u32 = 4;
 const command_glyphs: u32 = 5;
+const command_erase: u32 = 7;
 
 const flag_has_clip: u32 = 1;
 const flag_has_edge: u32 = 2;
@@ -235,7 +236,7 @@ fn addBox(scene: *zui.Scene, command: *const CCommand) void {
     } });
 }
 
-fn addPicture(scene: *zui.Scene, command: *const CCommand) void {
+fn addPicture(scene: *zui.Scene, command: *const CCommand, erase: bool) void {
     const key = std.mem.sliceTo(&command.key, 0);
     if (key.len == 0) {
         return;
@@ -252,6 +253,7 @@ fn addPicture(scene: *zui.Scene, command: *const CCommand) void {
         .radii = toRadii(command.radii),
         .alpha = std.math.clamp(command.opacity, 0.0, 1.0),
         .flip_y = command.flags & flag_flip_y != 0,
+        .erase = erase,
     } });
 }
 
@@ -405,12 +407,12 @@ pub export fn ailunia_zui_submit(
                 command_box => addBox(scene, command),
                 command_push => addPush(scene, command),
                 command_pop => scene.pop(),
-                command_picture => {
+                command_picture, command_erase => {
                     const key = std.mem.sliceTo(&command.key, 0);
                     if (key.len > 0) {
                         _ = handle.canvas.pictureUse(key);
                     }
-                    addPicture(scene, command);
+                    addPicture(scene, command, command.kind == command_erase);
                 },
                 command_glyphs => addGlyphs(scene, command, quad_slice),
                 else => supported = false,

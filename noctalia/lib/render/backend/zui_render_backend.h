@@ -84,6 +84,7 @@ public:
       const Mat3& transform
   ) override;
   void drawImage(const RenderImageDraw& draw) override;
+  void drawEraseImage(const RenderImageDraw& draw) override;
   void drawGlyph(const RenderGlyphDraw& draw) override;
   void drawSpinner(
       float surfaceWidth, float surfaceHeight, float width, float height, const SpinnerStyle& style,

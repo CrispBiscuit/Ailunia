@@ -143,6 +143,9 @@ public:
       const Mat3& transform
   ) = 0;
   virtual void drawImage(const RenderImageDraw& draw) = 0;
+  // Destination-out: remove the target where the image alpha is opaque. Used by
+  // wallpaper masks; backends without a native erase fall back to drawImage.
+  virtual void drawEraseImage(const RenderImageDraw& draw) { drawImage(draw); }
   virtual void drawGlyph(const RenderGlyphDraw& draw) = 0;
   virtual void drawSpinner(
       float surfaceWidth, float surfaceHeight, float width, float height, const SpinnerStyle& style,

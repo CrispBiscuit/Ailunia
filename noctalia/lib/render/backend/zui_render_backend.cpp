@@ -564,6 +564,36 @@ void ZuiRenderBackend::drawImage(const RenderImageDraw& draw) {
   popGroup();
 }
 
+void ZuiRenderBackend::drawEraseImage(const RenderImageDraw& draw) {
+  if (m_target == nullptr || !draw.texture.valid()) {
+    return;
+  }
+  if (layerForTexture(draw.texture) != nullptr) {
+    // Offscreen layer textures cannot be sampled by an erase draw.
+    return;
+  }
+  const auto picture = m_textures.picture(draw.texture, draw.tint);
+  if (!picture.has_value() || !m_target->ensureUploaded(*picture)) {
+    return;
+  }
+
+  pushTransform(draw.transform);
+
+  ailunia_zui_command command{};
+  command.kind = AILUNIA_ZUI_COMMAND_ERASE;
+  command.tag = nextTag();
+  command.rect = ailunia_zui_rect{0.0F, 0.0F, draw.width, draw.height};
+  command.radii = ailunia_zui_radii{draw.radius, draw.radius, draw.radius, draw.radius};
+  command.opacity = draw.opacity;
+  command.fit = draw.fitMode == RenderImageFitMode::Cover
+      ? AILUNIA_ZUI_FIT_COVER
+      : (draw.fitMode == RenderImageFitMode::Contain ? AILUNIA_ZUI_FIT_CONTAIN : AILUNIA_ZUI_FIT_FILL);
+  copyKey(command.key, sizeof(command.key), picture->key);
+  append(command);
+
+  popGroup();
+}
+
 void ZuiRenderBackend::drawGlyph(const RenderGlyphDraw& draw) {
   if (m_target == nullptr || !draw.texture.valid()) {
     return;
