@@ -57,6 +57,16 @@ void WeatherEffectNode::setParticles(TextureManager& textures, std::span<const W
 
 void WeatherEffectNode::draw(RenderBackend& backend, const CustomDrawContext& context) const {
   if (!backend.supportsCustomPrograms()) {
+    Color background = m_style.bgColor;
+    background.a *= context.opacity;
+    if (background.a <= 0.0F || context.width <= 0.0F || context.height <= 0.0F) {
+      return;
+    }
+    RoundedRectStyle style;
+    style.fill = background;
+    backend.drawRect(
+        context.surfaceWidth, context.surfaceHeight, context.width, context.height, style, context.transform
+    );
     return;
   }
   auto style = m_style;

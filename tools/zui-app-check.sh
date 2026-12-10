@@ -18,6 +18,11 @@ fusermount -u "$run/gvfs" 2>/dev/null || true
 rm -rf "$run" 2>/dev/null || { sleep 1; rm -rf "$run" 2>/dev/null || true; }
 mkdir -p "$run/wallpapers" "$config_home/noctalia" "$state_home"
 cp "$root/noctalia/assets/noctalia-wallpaper.png" "$run/wallpapers/ailunia.png"
+plugin_src="$HOME/.config/noctalia/local-plugins/liuguang"
+if [ -d "$plugin_src" ]; then
+  mkdir -p "$config_home/noctalia/local-plugins"
+  cp -a "$plugin_src" "$config_home/noctalia/local-plugins/"
+fi
 export XDG_RUNTIME_DIR="$run"
 printf '[general]\nshow_cheatsheet = false\n\n[output.HEADLESS-1]\nfocus_at_startup = true\n' > "$run/umbriel.toml"
 if [ -n "${AILUNIA_SCALE:-}" ]; then
@@ -53,6 +58,15 @@ tint_intensity = 0.1
 enabled = __SCREEN_CORNERS__
 size = 24
 
+[plugins]
+enabled = ["local/liuguang"]
+
+[[plugins.source]]
+kind = "path"
+location = "__PLUGIN_SOURCE__"
+name = "local"
+enabled = true
+
 [bar.main]
 layer = "top"
 position = "top"
@@ -71,7 +85,10 @@ start = ["launcher", "wallpaper"]
 center = __BAR_CENTER__
 end = __BAR_END__
 EOF
-if [ "${AILUNIA_STATIC_BAR:-0}" = "1" ]; then
+if [ -n "${AILUNIA_BAR_END:-}" ]; then
+  bar_center='[]'
+  bar_end=$AILUNIA_BAR_END
+elif [ "${AILUNIA_STATIC_BAR:-0}" = "1" ]; then
   bar_center='[]'
   bar_end='[]'
 else
@@ -85,6 +102,7 @@ sed -i -e "s/__SETUP_WIZARD__/${AILUNIA_SETUP_WIZARD:-false}/" \
   -e "s|__LOCK_WALLPAPER__|${AILUNIA_LOCK_WALLPAPER:-${AILUNIA_WALLPAPER:-$root/noctalia/assets/noctalia-wallpaper.png}}|" \
   -e "s/__BACKDROP__/${AILUNIA_BACKDROP:-false}/" \
   -e "s/__SCREEN_CORNERS__/${AILUNIA_SCREEN_CORNERS:-false}/" \
+  -e "s|__PLUGIN_SOURCE__|$config_home/noctalia/local-plugins|" \
   "$config_home/noctalia/config.toml"
 
 WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=gles2 WLR_LIBINPUT_NO_DEVICES=1 LIBSEAT_BACKEND=noop \
@@ -190,6 +208,11 @@ case "${AILUNIA_SURFACE:-}" in
     ;;
   screen-corners)
     sleep 0.2
+    ;;
+  plugin-panel)
+    sleep 5
+    ipc panel-open local/liuguang:panel
+    sleep 2
     ;;
 esac
 

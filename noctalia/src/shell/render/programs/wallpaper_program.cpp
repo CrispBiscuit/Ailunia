@@ -3,6 +3,7 @@
 #include "render/backend/render_backend.h"
 #include "shell/render/programs/wallpaper_sampling_glsl.h"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <string>
@@ -709,18 +710,10 @@ void WallpaperProgram::draw(const WallpaperDrawParams& p) const {
 
 void drawWallpaper(RenderBackend& backend, const WallpaperDrawParams& params) {
   if (!backend.supportsCustomPrograms()) {
-    const WallpaperLayer& layer =
-        params.to.texture != 0 && params.progress >= 0.5F ? params.to : params.from;
-    if (layer.kind == WallpaperSourceKind::Color) {
-      backend.drawFullscreenTint(layer.color);
-      return;
-    }
-    if (layer.texture == 0) {
-      return;
-    }
     if (params.fillColor.a > 0.0F) {
       backend.drawFullscreenTint(params.fillColor);
     }
+
     RenderImageFitMode fit = RenderImageFitMode::Cover;
     const int mode = static_cast<int>(std::lround(params.fillMode));
     if (mode == 2) {
@@ -728,19 +721,43 @@ void drawWallpaper(RenderBackend& backend, const WallpaperDrawParams& params) {
     } else if (mode == 3) {
       fit = RenderImageFitMode::Stretch;
     }
-    backend.drawImage(
-        RenderImageDraw{
-            .texture = layer.texture,
-            .surfaceWidth = params.surfaceWidth,
-            .surfaceHeight = params.surfaceHeight,
-            .width = params.quadWidth,
-            .height = params.quadHeight,
-            .fitMode = fit,
-            .textureWidth = layer.imageWidth,
-            .textureHeight = layer.imageHeight,
-            .transform = params.transform,
-        }
-    );
+
+    const auto drawLayer = [&](const WallpaperLayer& layer, float opacity) {
+      if (opacity <= 0.0F) {
+        return;
+      }
+      if (layer.kind == WallpaperSourceKind::Color) {
+        Color color = layer.color;
+        color.a *= opacity;
+        backend.drawFullscreenTint(color);
+        return;
+      }
+      if (layer.texture == 0) {
+        return;
+      }
+      backend.drawImage(
+          RenderImageDraw{
+              .texture = layer.texture,
+              .surfaceWidth = params.surfaceWidth,
+              .surfaceHeight = params.surfaceHeight,
+              .width = params.quadWidth,
+              .height = params.quadHeight,
+              .opacity = opacity,
+              .fitMode = fit,
+              .textureWidth = layer.imageWidth,
+              .textureHeight = layer.imageHeight,
+              .transform = params.transform,
+          }
+      );
+    };
+
+    const float progress = std::clamp(params.progress, 0.0F, 1.0F);
+    if (progress > 0.0F && (params.to.texture != 0 || params.to.kind == WallpaperSourceKind::Color)) {
+      drawLayer(params.from, 1.0F - progress);
+      drawLayer(params.to, progress);
+    } else {
+      drawLayer(params.from, 1.0F);
+    }
     return;
   }
 

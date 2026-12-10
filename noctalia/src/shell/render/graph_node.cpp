@@ -54,6 +54,23 @@ void GraphNode::setData(
 
 void GraphNode::draw(RenderBackend& backend, const CustomDrawContext& context) const {
   if (!backend.supportsCustomPrograms()) {
+    if (!m_texture.valid() || context.width <= 0.0F || context.height <= 0.0F) {
+      return;
+    }
+    backend.drawImage(
+        RenderImageDraw{
+            .texture = m_texture.id,
+            .surfaceWidth = context.surfaceWidth,
+            .surfaceHeight = context.surfaceHeight,
+            .width = context.width,
+            .height = context.height,
+            .opacity = context.opacity,
+            .fitMode = RenderImageFitMode::Stretch,
+            .textureWidth = static_cast<float>(m_texWidth),
+            .textureHeight = 1.0F,
+            .transform = context.transform,
+        }
+    );
     return;
   }
   if (m_texture.id == 0) {
