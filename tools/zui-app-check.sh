@@ -18,9 +18,9 @@ fusermount -u "$run/gvfs" 2>/dev/null || true
 rm -rf "$run"
 mkdir -p "$run" "$config_home/noctalia" "$state_home"
 export XDG_RUNTIME_DIR="$run"
-: > "$run/umbriel.toml"
+printf '[general]\nshow_cheatsheet = false\n' > "$run/umbriel.toml"
 if [ -n "${AILUNIA_SCALE:-}" ]; then
-  printf '[output.HEADLESS-1]\nscale = %s\n' "$AILUNIA_SCALE" > "$run/umbriel.toml"
+  printf '[output.HEADLESS-1]\nscale = %s\n' "$AILUNIA_SCALE" >> "$run/umbriel.toml"
 fi
 cat > "$config_home/noctalia/config.toml" <<'EOF'
 [shell]
@@ -92,9 +92,18 @@ if [ -z "$display" ]; then
 fi
 echo "display: $display"
 
+mkdir -p "$run/share/dbus-1/services"
+cat > "$run/share/dbus-1/services/org.freedesktop.secrets.service" <<'EOF'
+[D-BUS Service]
+Name=org.freedesktop.secrets
+Exec=/bin/false
+EOF
+
 XDG_CONFIG_HOME="$config_home" XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$run/cache" \
-  XDG_DATA_HOME="$run/data" WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" \
-  NOCTALIA_RENDERER=zui dbus-run-session -- "$bin" >"$run/noctalia.log" 2>&1 &
+  XDG_DATA_HOME="$run/data" XDG_DATA_DIRS="$run/share:/usr/share:/run/current-system/sw/share" \
+  WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" \
+  NOCTALIA_RENDERER=zui dbus-run-session -- "$bin" \
+  >"$run/noctalia.log" 2>&1 &
 app_pid=$!
 
 sleep 4
@@ -104,6 +113,31 @@ if ! kill -0 "$app_pid" 2>/dev/null; then
   kill -9 "$umbriel_pid" 2>/dev/null || true
   exit 1
 fi
+
+ipc() {
+  XDG_CONFIG_HOME="$config_home" XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$run/cache" \
+    XDG_DATA_HOME="$run/data" WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" \
+    "$bin" msg "$@" >/dev/null 2>&1 || true
+}
+
+case "${AILUNIA_SURFACE:-}" in
+  launcher)
+    ipc panel-open launcher
+    sleep 1
+    ;;
+  control-center)
+    ipc panel-open control-center
+    sleep 1
+    ;;
+  settings)
+    ipc settings-open
+    sleep 1
+    ;;
+  notification)
+    ipc notification-show Ailunia "M3 notification"
+    sleep 0.5
+    ;;
+esac
 
 if [ "${AILUNIA_LOCK:-0}" = "1" ]; then
   XDG_CONFIG_HOME="$config_home" XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$run/cache" \

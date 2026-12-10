@@ -9,6 +9,7 @@
 | M0 | 完成 | `docs/09-m0.md`：C ABI、meson、无头矩形 |
 | M1 | 完成 | `docs/10-m1.md`：真实 bar/向导、共享 Atlas、glyph atlas、内存对照 |
 | M2 | 完成第一版 | `docs/11-m2.md`：离屏/缓存层、锁屏模糊壁纸、1.5x 缩放、三面 golden |
+| M3 | 进行中 | `docs/12-m3.md`：启动器/控制中心/设置/通知已接通并有 golden |
 
 ## 总量
 

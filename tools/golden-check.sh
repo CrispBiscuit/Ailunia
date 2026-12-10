@@ -25,8 +25,8 @@ fi
 mkdir -p "$base" /tmp/opencode
 
 check() {
-  local name=$1 scale=$2 lock=$3 baseline=$4 crop=$5
-  local run=$base/run-$name log=$base/check-$name.log
+  local name=$1 scale=$2 lock=$3 baseline=$4 crop=$5 surface=${6:-}
+  local run=$base/run-$name-$$ log=$base/check-$name.log
   local -a env_args=(
     "AILUNIA_RUN_DIR=$run"
     "AILUNIA_STATIC_BAR=1"
@@ -37,6 +37,9 @@ check() {
   fi
   if [ "$lock" = "1" ]; then
     env_args+=("AILUNIA_LOCK=1" "AILUNIA_LOCK_WALLPAPER=$lock_wallpaper" "AILUNIA_SECONDS=20")
+  fi
+  if [ -n "$surface" ]; then
+    env_args+=("AILUNIA_SURFACE=$surface")
   fi
 
   env "${env_args[@]}" "$root/tools/zui-app-check.sh" >"$log" 2>&1 || {
@@ -91,5 +94,9 @@ PY
 check bar "" 0 "$root/tests/golden/bar.png" "0,0,1280,60"
 check bar-1.5x "1.5" 0 "$root/tests/golden/bar-1.5x.png" "0,0,1280,60"
 check lockscreen "" 1 "$root/tests/golden/lockscreen.png" "0,0,1280,720"
+check launcher "" 0 "$root/tests/golden/launcher.png" "0,50,1280,720" launcher
+check control-center "" 0 "$root/tests/golden/control-center.png" "720,300,935,540" control-center
+check settings "" 0 "$root/tests/golden/settings.png" "0,50,1280,720" settings
+check notification "" 0 "$root/tests/golden/notification.png" "0,50,1280,200" notification
 
 echo "golden: ok"
