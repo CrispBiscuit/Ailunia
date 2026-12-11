@@ -261,7 +261,8 @@ void CalendarTab::doLayout(Renderer& renderer, float contentWidth, float bodyHei
 
   const bool sizeChanged = std::abs(innerWidth - m_lastInnerWidth) >= kCalendarLayoutEpsilon
       || std::abs(innerHeight - m_lastInnerHeight) >= kCalendarLayoutEpsilon;
-  const bool displayChanged = state.displayYear != m_lastDisplayYear || state.displayMonth != m_lastDisplayMonth;
+  const bool showLunar = calendar_view::showLunarDates(m_config);
+  const bool displayChanged = showLunar != m_showLunarDates || state.displayYear != m_lastDisplayYear || state.displayMonth != m_lastDisplayMonth;
   const bool todayChanged = state.current.year != m_lastCurrentYear
       || state.current.month != m_lastCurrentMonth
       || state.current.day != m_lastToday;
@@ -279,6 +280,7 @@ void CalendarTab::doLayout(Renderer& renderer, float contentWidth, float bodyHei
 
   m_lastInnerWidth = innerWidth;
   m_lastInnerHeight = innerHeight;
+  m_showLunarDates = showLunar;
   m_lastDisplayYear = state.displayYear;
   m_lastDisplayMonth = state.displayMonth;
   m_lastCurrentYear = state.current.year;
@@ -490,25 +492,29 @@ void CalendarTab::rebuild() {
   const float innerHeight = std::max(0.0F, m_card->height() - (m_card->paddingTop() + m_card->paddingBottom()));
   const float navWidth = kCalendarNavButtonSize * scale * 2.0F + Style::spaceSm * scale * 2.0F;
   const float monthWidth = std::max(0.0F, innerWidth - navWidth);
-  const float gridHeightAvailable =
-      std::max(0.0F, innerHeight - kCalendarHeaderHeight * scale - kCalendarGridGap * scale);
+  const float gridGap = (m_showLunarDates ? Style::spaceXs : kCalendarGridGap) * scale;
+  // The date heading and the month navigation sit above the grid. Budget all
+  // six rows against the remaining viewport, including on six-week months.
+  const float gridHeightAvailable = m_showLunarDates && m_gridViewport && m_gridViewport->height() > 0.0F
+      ? m_gridViewport->height()
+      : std::max(0.0F, innerHeight - kCalendarHeaderHeight * scale - gridGap);
   const float weekdayHeight = kCalendarWeekdayRowHeight * scale;
   const float dayCellHeight = std::clamp(
-      (gridHeightAvailable - weekdayHeight - kCalendarGridGap * scale * 6.0F) / 6.0F, kCalendarCellSizeMin * scale,
+      (gridHeightAvailable - weekdayHeight - gridGap * 6.0F) / 6.0F, kCalendarCellSizeMin * scale,
       kCalendarCellSizeMax * scale
   );
 
   // The week-number column takes its share of the row before the day columns split the rest. It is
   // inset from the divider by one grid gap, which reads as balanced against the card padding on its
   // other side without spending a full card padding's worth of width on a two-digit number.
-  const float weekLaneInset = m_showWeekNumbers ? kCalendarGridGap * scale : 0.0F;
+  const float weekLaneInset = m_showWeekNumbers ? gridGap : 0.0F;
   const float weekDividerWidth = m_showWeekNumbers ? std::round(1.0F * scale) : 0.0F;
-  const float weekLaneOverhead = m_showWeekNumbers ? weekLaneInset + weekDividerWidth + kCalendarGridGap * scale : 0.0F;
+  const float weekLaneOverhead = m_showWeekNumbers ? weekLaneInset + weekDividerWidth + gridGap : 0.0F;
   // Solve for a day column that leaves the week column its fraction, then floor the week column at the
   // width of its text and give the day grid whatever is actually left.
   const float provisionalDayColumn = std::max(
       0.0F,
-      (innerWidth - kCalendarGridGap * scale * 6.0F - weekLaneOverhead)
+      (innerWidth - gridGap * 6.0F - weekLaneOverhead)
           / (m_showWeekNumbers ? 7.0F + kCalendarWeekColumnRatio : 7.0F)
   );
   const float weekColumnWidth = m_showWeekNumbers
@@ -518,7 +524,7 @@ void CalendarTab::rebuild() {
         )
       : 0.0F;
   const float dayGridWidth = std::max(0.0F, innerWidth - weekColumnWidth - weekLaneOverhead);
-  const float dayColumnWidth = std::max(0.0F, (dayGridWidth - kCalendarGridGap * scale * 6.0F) / 7.0F);
+  const float dayColumnWidth = std::max(0.0F, (dayGridWidth - gridGap * 6.0F) / 7.0F);
   // Reserve a fixed strip under each day number for event indicator dots so all cells stay aligned.
   const float dotDiameter = std::round(5.0F * scale);
   const float dotGap = std::round(2.0F * scale);
@@ -557,6 +563,7 @@ void CalendarTab::rebuild() {
       .selected = {.year = m_selectedYear, .month = m_selectedMonth, .day = m_selectedDay},
       .monthOffset = m_monthOffset,
       .showWeekNumbers = m_showWeekNumbers,
+      .showLunarDates = m_showLunarDates,
       .scale = scale,
       .layout =
           {
@@ -564,13 +571,13 @@ void CalendarTab::rebuild() {
               .weekdayHeight = weekdayHeight,
               .dayCellHeight = dayCellHeight,
               .dayButtonSize = dayButtonSize,
-              .gap = kCalendarGridGap * scale,
+              .gap = gridGap,
               .dotDiameter = dotDiameter,
               .dotGap = dotGap,
               .weekColumnWidth = weekColumnWidth,
               .weekLaneInset = weekLaneInset,
               .weekDividerWidth = weekDividerWidth,
-              .weekDaysGap = m_showWeekNumbers ? kCalendarGridGap * scale : 0.0F,
+              .weekDaysGap = m_showWeekNumbers ? gridGap : 0.0F,
           },
       .onDateSelected =
           [this](calendar_view::Date date, int monthShift) {
@@ -593,7 +600,7 @@ void CalendarTab::rebuild() {
   });
 
   if (m_gridViewport != nullptr) {
-    m_gridViewport->setSize(innerWidth, m_grid->height());
+    m_gridViewport->setSize(innerWidth, m_showLunarDates ? 0.0F : m_grid->height());
   }
   rebuildEventList(scale);
 }
@@ -611,6 +618,7 @@ void CalendarTab::rebuildEventList(float scale) {
       .selected = {.year = m_selectedYear, .month = m_selectedMonth, .day = m_selectedDay},
       .scale = scale,
       .showEventsLocation = m_showEventsLocation,
+      .showLunarDates = m_showLunarDates,
       .dateFormat = calendarConfig.eventDateFormat,
       .timeFormat = calendarConfig.eventTimeFormat,
       .state = &m_eventListState,

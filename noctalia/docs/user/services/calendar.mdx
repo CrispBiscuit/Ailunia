@@ -19,6 +19,19 @@ Clicking an event with an `http` or `https` link opens it in your default browse
 - Google events without a meeting link open in Google Calendar.
 - Reminder notifications only open meeting links.
 
+## Chinese lunar calendar
+
+The Control Center and desktop calendars show a second line in each date cell for Chinese shell languages. Select a date to see its full lunar date and coinciding festivals or solar terms in the agenda. The annotations are available offline for civil dates from January 31, 1900 through December 31, 2100, including leap months. Festival names identify observances. Annual workday swaps and days off are a separate schedule.
+
+To enable the annotations in another language, or to turn them off in Chinese, set `show_lunar_dates` in `[calendar]`:
+
+```toml
+[calendar]
+show_lunar_dates = true
+```
+
+The native view works without calendar accounts or the Lunar Calendar plugin. Its date tables are derived from the [community plugin's generated astronomical data](https://github.com/noctalia-dev/community-plugins/blob/7301e1aaeddf3575e8778f208ea0f41f64932046/lunar-calendar/lib/data.luau).
+
 ## Settings setup
 
 1. Open **Settings → Calendar → Accounts → Add Account**.

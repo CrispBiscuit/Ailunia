@@ -52,6 +52,7 @@ private:
   bool m_showEvents = true;
   bool m_showWeekNumbers = false;
   bool m_showEventsLocation = false;
+  bool m_showLunarDates = false;
   bool m_dirty = true;
 
   Flex* m_rootLayout = nullptr;
