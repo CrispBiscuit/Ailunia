@@ -23,8 +23,8 @@ void RenderBackend::abandonExtensions() noexcept {
 
 std::unique_ptr<RenderBackend> createDefaultRenderBackend() {
 #ifdef NOCTALIA_HAVE_ZUI
-  if (const char* renderer = std::getenv("NOCTALIA_RENDERER");
-      renderer != nullptr && std::strcmp(renderer, "zui") == 0) {
+  const char* renderer = std::getenv("NOCTALIA_RENDERER");
+  if (renderer == nullptr || std::strcmp(renderer, "zui") == 0) {
     return std::make_unique<ZuiRenderBackend>();
   }
 #endif

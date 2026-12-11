@@ -21,8 +21,8 @@ namespace noctalia::cli {
       "Generate shell completion scripts",
       "Generate a completion script from the live CLI schema.\n\n"
       "Examples:\n"
-      "  source <(noctalia completions bash)\n"
-      "  noctalia completions fish > ~/.config/fish/completions/noctalia.fish",
+      "  source <(ailunia completions bash)\n"
+      "  ailunia completions fish > ~/.config/fish/completions/ailunia.fish",
       {},
       {},
       kCompletionsPositionals,
@@ -40,7 +40,7 @@ namespace noctalia::cli {
   };
 
   inline constexpr Command kRootCmd{
-      "noctalia",
+      "ailunia",
       "A sleek, customizable desktop shell crafted for Wayland",
       {},
       "For more information and documentation, visit:\n  https://noctalia.dev",

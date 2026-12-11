@@ -896,7 +896,7 @@ void Application::initStyleThemeAndWayland() {
   }
   m_glShared.initialize(m_wayland.display(), m_configService.config().shell.sharedGlContext);
   const char* rendererEnv = std::getenv("NOCTALIA_RENDERER");
-  const bool zuiRenderer = rendererEnv != nullptr && std::strcmp(rendererEnv, "zui") == 0;
+  const bool zuiRenderer = rendererEnv == nullptr || std::strcmp(rendererEnv, "zui") == 0;
   // zui keeps the EGL context for legacy custom-program nodes, but its texture
   // handles live in the zui backend's CPU manager; do not create a separate
   // GLES texture manager for the shared/async caches.

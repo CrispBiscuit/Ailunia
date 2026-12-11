@@ -142,12 +142,12 @@ namespace {
 #ifdef NOCTALIA_HAVE_ZUI
       std::println("ailunia {} [zui {} / ailunia-zui {}]", version, ailunia_zui_zui_version(), ailunia_zui_version());
 #else
-      std::println("noctalia {}", version);
+      std::println("ailunia {}", version);
 #endif
       return 0;
     }
     if (std::strcmp(flag, "--help") == 0 || std::strcmp(flag, "-h") == 0) {
-      std::print("{}", noctalia::cli::renderHelp(noctalia::cli::kRootCmd, "noctalia"));
+      std::print("{}", noctalia::cli::renderHelp(noctalia::cli::kRootCmd, "ailunia"));
       return 0;
     }
     return -1;
@@ -339,7 +339,7 @@ int main(int argc, char* argv[]) {
 
   if (argc >= 2) {
     std::println(stderr, "error: unknown command: {}", argv[1]);
-    std::println(stderr, "Run 'noctalia --help' for usage.");
+    std::println(stderr, "Run 'ailunia --help' for usage.");
     return 1;
   }
 
@@ -367,7 +367,7 @@ int main(int argc, char* argv[]) {
         return 1;
       }
       if (daemonResult == 0) {
-        std::println("noctalia started [pid: {}]", pid);
+        std::println("ailunia started [pid: {}]", pid);
       }
       return daemonResult;
     }

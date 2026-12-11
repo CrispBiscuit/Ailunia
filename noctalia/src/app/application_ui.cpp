@@ -109,7 +109,7 @@ void Application::initUiRenderSurfacesAndSettings() {
 
   m_renderContext.initialize(m_glShared);
   const char* rendererEnv = std::getenv("NOCTALIA_RENDERER");
-  if (rendererEnv != nullptr && std::strcmp(rendererEnv, "zui") == 0) {
+  if (rendererEnv == nullptr || std::strcmp(rendererEnv, "zui") == 0) {
     m_asyncTextureCache.setTextureManager(&m_renderContext.backend().textureManager());
   }
   m_renderContext.setAsyncTextureCache(&m_asyncTextureCache);
