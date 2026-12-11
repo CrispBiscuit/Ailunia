@@ -1,26 +1,103 @@
 #include "render/backend/zui_render_backend.h"
 #include "render/render_target.h"
 #include "tests/test_check.h"
+#include "viewporter-client-protocol.h"
+#include "wayland/surface.h"
+#include "wayland/wayland_connection.h"
 
 #include <algorithm>
+#include <cstdarg>
+#include <utility>
 #include <vector>
-#include <wayland-client-core.h>
+#include <wayland-client-protocol.h>
 
 namespace {
   std::vector<ailunia_zui_command> commands;
   std::vector<ailunia_zui_quad> submittedQuads;
   uint32_t allocatedPages = 0;
   bool present = true;
-  bool pendingViewport = false;
   unsigned callbackCommits = 0;
+  using Crop = std::pair<wl_fixed_t, wl_fixed_t>;
+  const Crop unsetCrop{wl_fixed_from_int(-1), wl_fixed_from_int(-1)};
+  Crop pendingCrop = unsetCrop;
+  Crop committedCrop = unsetCrop;
+
+  // Each advertised interface has one object in this test compositor.
+  wl_proxy* proxyFor(const wl_interface& interface) {
+    return reinterpret_cast<wl_proxy*>(const_cast<wl_interface*>(&interface));
+  }
+
+  class TestSurface final : public Surface {
+  public:
+    using Surface::Surface;
+    using Surface::onConfigure;
+    bool initialize() override {
+      setConfiguredScaleNumerator(150);
+      return createWlSurface();
+    }
+  };
+
+  void checkFractionalViewport(ZuiRenderBackend& renderer) {
+    WaylandConnection connection;
+    auto* registry = reinterpret_cast<wl_registry*>(proxyFor(wl_registry_interface));
+    WaylandConnection::handleGlobal(&connection, registry, 1, "wl_compositor", 4);
+    WaylandConnection::handleGlobal(&connection, registry, 2, "wp_viewporter", 1);
+    WaylandConnection::handleGlobal(&connection, registry, 3, "wp_fractional_scale_manager_v1", 1);
+    TestSurface surface(connection);
+    TEST_CHECK(surface.initialize());
+    surface.onConfigure(101, 103);
+    TEST_CHECK(surface.bufferWidthFor(101) == 127 && surface.bufferHeightFor(103) == 129);
+    RenderTarget& target = surface.renderTarget();
+    target.create(surface.wlSurface(), renderer);
+    target.setContentScale(surface.effectiveBufferScale());
+    target.resize(127, 129);
+    auto frame = [&](bool drawn) {
+      present = drawn;
+      TEST_CHECK(renderer.beginFrame(target));
+      renderer.drawFullscreenTint(rgba(1, 1, 1, 1));
+      renderer.endFrame(target);
+    };
+    const Crop expected{wl_fixed_from_double(126.25), wl_fixed_from_double(128.75)};
+    frame(true);
+    TEST_CHECK(committedCrop == expected);
+    frame(false);
+    TEST_CHECK(committedCrop == expected && callbackCommits == 1);
+
+    // The new configuration would use the whole buffer. Only a successful swap may unset the old crop.
+    surface.onConfigure(104, 104);
+    frame(false);
+    TEST_CHECK(committedCrop == expected && callbackCommits == 2);
+    frame(true);
+    TEST_CHECK(committedCrop == unsetCrop);
+    surface.onConfigure(101, 103);
+    frame(false);
+    TEST_CHECK(committedCrop == unsetCrop && callbackCommits == 3);
+    frame(true);
+    TEST_CHECK(committedCrop == expected);
+  }
 }
 
 extern "C" {
   wl_display* __wrap_wl_proxy_get_display(wl_proxy*) { return nullptr; }
   uint32_t __wrap_wl_proxy_get_version(wl_proxy*) { return 1; }
-  wl_proxy* __wrap_wl_proxy_marshal_flags(wl_proxy*, uint32_t, const wl_interface*, uint32_t, uint32_t, ...) {
-    TEST_CHECK(!pendingViewport);
-    ++callbackCommits;
+  int __wrap_wl_proxy_add_listener(wl_proxy*, void (**)(void), void*) { return 0; }
+  void __wrap_wl_proxy_destroy(wl_proxy*) {}
+  wl_proxy* __wrap_wl_proxy_marshal_flags(wl_proxy* proxy, uint32_t opcode, const wl_interface* created,
+                                           uint32_t, uint32_t flags, ...) {
+    if (created != nullptr) return proxyFor(*created);
+    if (proxy == proxyFor(wp_viewport_interface) && opcode == WP_VIEWPORT_SET_SOURCE) {
+      va_list args;
+      va_start(args, flags);
+      const auto x = va_arg(args, wl_fixed_t);
+      const auto y = va_arg(args, wl_fixed_t);
+      pendingCrop = {va_arg(args, wl_fixed_t), va_arg(args, wl_fixed_t)};
+      va_end(args);
+      const auto origin = pendingCrop == unsetCrop ? wl_fixed_from_int(-1) : 0;
+      TEST_CHECK(x == origin && y == origin);
+    } else if (proxy == proxyFor(wl_surface_interface) && opcode == WL_SURFACE_COMMIT) {
+      committedCrop = pendingCrop;
+      ++callbackCommits;
+    }
     return nullptr;
   }
   ailunia_zui* __wrap_ailunia_zui_create(const ailunia_zui_surface*, ailunia_zui_size, int32_t*) {
@@ -44,6 +121,7 @@ extern "C" {
     submittedQuads.clear();
     if (quadCount) submittedQuads.assign(quads, quads + quadCount);
     frame->drawn = present;
+    if (present) committedCrop = pendingCrop;
     return AILUNIA_ZUI_OK;
   }
 }
@@ -97,11 +175,5 @@ int main() {
   TEST_CHECK(!renderer.uploadGlyphBitmap(1025, 1, pixels.data(), 1025 * 4));
   renderer.drawFullscreenTint(white);
   renderer.endFrame(target);
-  present = false;
-  target.setBeforePresent([](uint32_t, uint32_t) { pendingViewport = true; });
-  target.setPresentFailed([] { pendingViewport = false; });
-  TEST_CHECK(renderer.beginFrame(target));
-  renderer.drawFullscreenTint(white);
-  renderer.endFrame(target);
-  TEST_CHECK(callbackCommits == 1 && !pendingViewport);
+  checkFractionalViewport(renderer);
 }

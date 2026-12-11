@@ -22,6 +22,6 @@
 
 2026-12-12 的图片备份优化在正式版 `bda3824eb3c55da9e1e141dfe0a84c2ca06dbab2076e09157e80f3f68a32c60e` 上复验。客体 `evidence/20261211T160441Z-ship` 存本轮无探针采样、同日原图与全量 golden。带计数器的基线、图集试验、图片备份试验分别在 `155119Z-profile`、`155441Z-tuned`、`160052Z-accept`（同一 UTC 日期前缀）。临时计数器只在隔离编译副本使用。虚拟机要回退到上一轮低内存版，将 `tools/payload/before-anonymous-release.tar` 复制回 `tools/release.tar` 再执行 Smoke。[原始计数](docs/assets/anonymous-memory.csv)
 
-原生日历已合入 PR 分支。隔离 Release 构建入口为 `scratch/handoff/arch.sh run`。合并包位于 `scratch/handoff/vm-followup/merged-release.tar.gz`，主程序 SHA-256 为 `950288df8f90598a251ed36e7272c15bd928ab8298d03163cb2db387aa7bdde7`。客体从临时目录执行此包，默认程序仍可原样启动。历史截图和插件开关实测见[体验审查](docs/15-ux-audit.md)与[内存实测](docs/16-memory.md)。
+隔离 Release 构建入口为 `scratch/handoff/arch.sh run`。原生日历包为 `scratch/handoff/vm-followup/merged-release.tar.gz`。同目录的 `viewport-release.tar.gz` 含 1.25× 评审修复（主程序 SHA-256 前缀 `c60830d1`）。客体在临时目录运行，默认安装可照常启动。协议与双后端截图在 `evidence/20261211T185411Z-viewport`，红绿测试日志在 `scratch/handoff/vm-followup/viewport-*-test.log`。[体验审查](docs/15-ux-audit.md)
 
 同一客体的证据目录统一以 `evidence/20261211T` 开头。全量截图为 `162708Z-allfive`，最终启动器为 `163628Z-launchercheck`，插件启停两轮分别为 `162306Z-fivecheck` 和 `162932Z-lunarcompare`。

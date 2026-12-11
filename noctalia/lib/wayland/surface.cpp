@@ -313,11 +313,18 @@ namespace {
 
 } // namespace
 
-Surface::Surface(WaylandConnection& connection) : m_connection(connection) {
-  m_renderTarget.setBeforePresent([this](std::uint32_t bufferWidth, std::uint32_t bufferHeight) {
+Surface::Surface(WaylandConnection& connection) : m_connection(connection) { bindViewportSource(m_renderTarget); }
+
+void Surface::bindViewportSource(RenderTarget& target) {
+  target.setBeforePresent([this](std::uint32_t bufferWidth, std::uint32_t bufferHeight) {
+    m_viewportBeforePresent = m_viewportState;
     applyViewportSource(bufferWidth, bufferHeight);
   });
-  m_renderTarget.setPresentFailed([this] { clearViewportSource(); });
+  target.setPresentFailed([this] {
+    // A callback-only commit retains the old buffer and must also retain its crop.
+    setViewportSource(m_viewportBeforePresent.source);
+    m_viewportState.skipFrames = m_viewportBeforePresent.skipFrames;
+  });
 }
 
 Surface::~Surface() {
@@ -600,9 +607,9 @@ void Surface::applySurfaceScaleState() {
 }
 
 void Surface::applyViewportSource(std::uint32_t bufferWidth, std::uint32_t bufferHeight) {
-  if (m_viewportSourceSkipFrames > 0) {
-    --m_viewportSourceSkipFrames;
-    clearViewportSource();
+  if (m_viewportState.skipFrames > 0) {
+    --m_viewportState.skipFrames;
+    setViewportSource({});
     return;
   }
   // The source rect must fit the buffer it is committed with, so the backend sets it right before the swap, sized
@@ -616,7 +623,7 @@ void Surface::applyViewportSource(std::uint32_t bufferWidth, std::uint32_t buffe
       || bufferHeight == 0
       || bufferWidth > kMaxFixedExtent
       || bufferHeight > kMaxFixedExtent) {
-    clearViewportSource();
+    setViewportSource({});
     return;
   }
   // Crop the ceiled buffer to the exact logical*scale extent so the compositor
@@ -637,25 +644,23 @@ void Surface::applyViewportSource(std::uint32_t bufferWidth, std::uint32_t buffe
   // the first swapchain image after a resize (which may still be the old, smaller
   // one) never gets a source rect larger than its buffer.
   if (wl_fixed_to_double(srcW) >= maxSrcW && wl_fixed_to_double(srcH) >= maxSrcH) {
-    clearViewportSource();
+    setViewportSource({});
     return;
   }
-  if (srcW == m_viewportSourceWidth && srcH == m_viewportSourceHeight) {
-    return;
-  }
-  m_viewportSourceWidth = srcW;
-  m_viewportSourceHeight = srcH;
-  wp_viewport_set_source(m_viewport, wl_fixed_from_int(0), wl_fixed_from_int(0), srcW, srcH);
+  setViewportSource({srcW, srcH});
 }
 
-void Surface::clearViewportSource() {
-  if (m_viewport == nullptr || (m_viewportSourceWidth == 0 && m_viewportSourceHeight == 0)) {
+void Surface::setViewportSource(ViewportSource source) {
+  if (m_viewport == nullptr || m_viewportState.source == source) {
     return;
   }
-  m_viewportSourceWidth = 0;
-  m_viewportSourceHeight = 0;
-  const wl_fixed_t unset = wl_fixed_from_int(-1);
-  wp_viewport_set_source(m_viewport, unset, unset, unset, unset);
+  m_viewportState.source = source;
+  if (source.width == 0) {
+    const wl_fixed_t unset = wl_fixed_from_int(-1);
+    wp_viewport_set_source(m_viewport, unset, unset, unset, unset);
+  } else {
+    wp_viewport_set_source(m_viewport, 0, 0, source.width, source.height);
+  }
 }
 
 void Surface::resizeRenderTarget() {
@@ -678,7 +683,7 @@ void Surface::resizeRenderTarget() {
   }
   // The backend may present the old swapchain extent for a few frames; keep
   // the viewport unset until the new buffer is in place.
-  m_viewportSourceSkipFrames = 8;
+  m_viewportState.skipFrames = 8;
   m_renderTarget.resize(bufferWidth, bufferHeight);
 }
 
@@ -1363,9 +1368,9 @@ void Surface::destroySurface() {
   if (m_viewport != nullptr) {
     wp_viewport_destroy(m_viewport);
     m_viewport = nullptr;
-    m_viewportSourceWidth = 0;
-    m_viewportSourceHeight = 0;
   }
+  m_viewportState = {};
+  m_viewportBeforePresent = {};
 
   if (m_surface != nullptr) {
     wl_surface_destroy(m_surface);

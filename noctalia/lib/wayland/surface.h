@@ -165,10 +165,7 @@ protected:
   void traceRegionEvent(std::string_view event, const std::vector<InputRect>& rects) const;
   void initializeSurfaceScaleProtocol();
   void applySurfaceScaleState();
-  // Sets the viewport source crop for the buffer the next swap attaches; call right before that swap.
-  void applyViewportSource(std::uint32_t bufferWidth, std::uint32_t bufferHeight);
-  // Clears any pending viewport source crop (e.g. after a failed swap) so a later commit stays in bounds.
-  void clearViewportSource();
+  void bindViewportSource(RenderTarget& target);
   // Seed the surface-local configured scale (/120 numerator) from a known output
   // before first sizing, so explicit-output roles measure at the right scale.
   void setConfiguredScaleNumerator(std::uint32_t numerator) noexcept;
@@ -186,6 +183,18 @@ protected:
 
 private:
   struct InvalidationToken {};
+
+  struct ViewportSource {
+    std::int32_t width = 0; // Wayland fixed-point units; a zero size means unset.
+    std::int32_t height = 0;
+    bool operator==(const ViewportSource&) const = default;
+  };
+  struct ViewportState {
+    ViewportSource source;
+    int skipFrames = 0; // Leave the source unset while the swapchain catches up after a resize.
+  };
+  void applyViewportSource(std::uint32_t bufferWidth, std::uint32_t bufferHeight);
+  void setViewportSource(ViewportSource source);
 
   void preparePendingFrame();
   void kickFrameLoop();
@@ -223,12 +232,8 @@ private:
   bool m_firstFrameRendered = false;
   wl_callback* m_frameCallback = nullptr;
   wp_viewport* m_viewport = nullptr;
-  // Last wl_fixed_t source size sent on m_viewport; 0 = unset.
-  std::int32_t m_viewportSourceWidth = 0;
-  std::int32_t m_viewportSourceHeight = 0;
-  // Frames to leave the viewport source unset after a resize: the driver may
-  // still present the old, smaller swapchain image for a frame or two.
-  int m_viewportSourceSkipFrames = 0;
+  ViewportState m_viewportState;
+  ViewportState m_viewportBeforePresent;
   wp_fractional_scale_v1* m_fractionalScale = nullptr;
   std::optional<std::chrono::steady_clock::time_point> m_lastFrameAt;
   bool m_updateRequested = false;
