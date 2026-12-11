@@ -65,7 +65,6 @@ private:
     int width = 0;
     int height = 0;
     TextureDataFormat format = TextureDataFormat::Rgba;
-    std::uint64_t revision = 0;
     std::vector<std::uint8_t> data;
     std::string baseKey;
     std::unordered_map<std::uint32_t, std::vector<std::uint8_t>> tinted;
@@ -76,11 +75,10 @@ private:
   [[nodiscard]] const Record* recordFor(TextureId id) const;
   [[nodiscard]] std::uint32_t packTint(const Color& tint) const;
   [[nodiscard]] std::vector<std::uint8_t> buildTinted(const Record& record, const Color& tint) const;
-  void rebuildBaseKey(Record& record, std::uint32_t index);
+  static void rebuildBaseKey(Record& record);
 
   std::vector<Record> m_records;
   std::vector<std::uint32_t> m_free;
   std::uint64_t m_generation = 1;
-  std::uint64_t m_revision = 0;
   mutable std::recursive_mutex m_mutex;
 };

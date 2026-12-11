@@ -86,7 +86,6 @@ void ZuiSurfaceTarget::destroy() {
     ailunia_zui_destroy(m_handle);
     m_handle = nullptr;
   }
-  m_uploaded.clear();
   m_wlSurface = nullptr;
   m_width = 0;
   m_height = 0;
@@ -144,11 +143,8 @@ bool ZuiSurfaceTarget::ensureUploaded(const ZuiPicture& picture) {
       || picture.pixels == nullptr) {
     return false;
   }
-  if (m_uploaded.contains(picture.key)) {
-    if (ailunia_zui_picture_present(m_handle, picture.key.c_str()) != 0) {
-      return true;
-    }
-    m_uploaded.erase(picture.key);
+  if (ailunia_zui_picture_present(m_handle, picture.key.c_str()) == 1) {
+    return true;
   }
   const int status = ailunia_zui_picture(
       m_handle, picture.key.c_str(), static_cast<std::uint32_t>(picture.width),
@@ -158,7 +154,6 @@ bool ZuiSurfaceTarget::ensureUploaded(const ZuiPicture& picture) {
     kLog.warn("zui: picture upload failed for {} (status {})", picture.key, status);
     return false;
   }
-  m_uploaded.insert(picture.key);
   return true;
 }
 
@@ -260,8 +255,8 @@ void ZuiRenderBackend::endFrame(RenderTarget& target) {
   if (now - m_lastTrimNs >= kTrimIntervalNs) {
     m_lastTrimNs = now;
     ailunia_zui_memory memory{};
-    ailunia_zui_memory_info(m_target->handle(), &memory);
     ailunia_zui_picture_trim(m_target->handle(), kPictureBudget);
+    ailunia_zui_memory_info(m_target->handle(), &memory);
     kLog.debug(
         "atlas: pictures={} MiB glyphs={} MiB paths={} MiB layers={} MiB chunks={}",
         memory.pictures >> 20U, memory.glyphs >> 20U, memory.paths >> 20U, memory.layers >> 20U,
