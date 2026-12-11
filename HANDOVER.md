@@ -1,7 +1,7 @@
 # Ailunia 交接说明
 
 > 快照日期：2026-12-11  
-> 仓库：<https://github.com/lovesion/Ailunia>（private）  
+> 仓库：<https://github.com/lovesion/Ailunia>（public，欢迎 PR / Issue）  
 > 分支：`master`  
 > 目标：用 **zui（Zig/Vulkan）** 替换 Noctalia 的 GLES + Cairo/Pango 渲染层，保留
 > Noctalia 的功能、配置、插件 API 和外观；第一阶段只支持 **umbriel** 合成器。
@@ -341,7 +341,9 @@ plugin: 26/26 ok, 0 failed, 0 skipped
 
 ## 10. 仓库与协作
 
-- GitHub：<https://github.com/lovesion/Ailunia>（private）
+- GitHub：<https://github.com/lovesion/Ailunia>（public，欢迎 PR / Issue）
+- 默认分支 `master`；PR 请从自己的 fork 或分支提交，并说明是否修改了
+  `third_party/zui/`。
 - 远端 `upstream` 仍指向 `https://github.com/noctalia-dev/noctalia.git`，
   仅用于同步上游；不要直接向上游 push。
 - 添加维护者后，建议每人先跑一遍 `tools/zui-app-check.sh` 和
