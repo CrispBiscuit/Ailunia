@@ -5,19 +5,21 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include <mutex>
 
-// A CPU-side picture ready to be uploaded to zui. `pixels` is premultiplied
-// RGBA8 and only valid for the duration of the current draw call.
+// CPU backing for one draw. A packed picture needs expansion only on an atlas miss.
 struct ZuiPicture {
   std::string key;
   const std::uint8_t* pixels = nullptr;
   int width = 0;
   int height = 0;
+  std::size_t packedBytes = 0;
+  [[nodiscard]] const std::uint8_t* rgba(std::vector<std::uint8_t>& scratch) const;
 };
 
 // Texture manager for the zui backend. It never talks to OpenGL: pixels stay
@@ -59,6 +61,9 @@ public:
   // Returns a picture for `id`, optionally multiplied by `tint` (straight
   // RGBA). Tinted variants are cached per texture revision.
   [[nodiscard]] std::optional<ZuiPicture> picture(TextureId id, const Color& tint);
+  // Only the file decoder's worker packs large, fully opaque RGBA images.
+  static std::vector<std::uint8_t> packOpaque(std::span<const std::uint8_t> rgba);
+  [[nodiscard]] TextureHandle loadPackedOpaque(std::span<const std::uint8_t> packed, int width, int height);
 
 private:
   struct Record {
@@ -66,6 +71,7 @@ private:
     int height = 0;
     TextureDataFormat format = TextureDataFormat::Rgba;
     std::vector<std::uint8_t> data;
+    bool packed = false;
     std::string baseKey;
     std::unordered_map<std::uint32_t, std::vector<std::uint8_t>> tinted;
   };
@@ -76,6 +82,7 @@ private:
   [[nodiscard]] std::uint32_t packTint(const Color& tint) const;
   [[nodiscard]] std::vector<std::uint8_t> buildTinted(const Record& record, const Color& tint) const;
   static void rebuildBaseKey(Record& record);
+  static bool expand(Record& record);
 
   std::vector<Record> m_records;
   std::vector<std::uint32_t> m_free;

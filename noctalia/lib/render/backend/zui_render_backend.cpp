@@ -147,9 +147,12 @@ bool ZuiSurfaceTarget::ensureUploaded(const ZuiPicture& picture) {
   if (ailunia_zui_picture_present(m_handle, picture.key.c_str()) == 1) {
     return true;
   }
+  std::vector<std::uint8_t> scratch;
+  const auto* rgba = picture.rgba(scratch);
+  if (!rgba) return false;
   const int status = ailunia_zui_picture(
       m_handle, picture.key.c_str(), static_cast<std::uint32_t>(picture.width),
-      static_cast<std::uint32_t>(picture.height), picture.pixels
+      static_cast<std::uint32_t>(picture.height), rgba
   );
   if (status != AILUNIA_ZUI_OK) {
     kLog.warn("zui: picture upload failed for {} (status {})", picture.key, status);

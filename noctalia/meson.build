@@ -1477,6 +1477,8 @@ if build_tests
         test_args = [meson.project_source_root() / 'assets' / 'translations']
       elif test_name == 'settings_search'
         test_args = [meson.project_source_root() / 'assets']
+      elif test_name == 'zui_texture_keys' and _noctalia_lz4.found()
+        test_args = ['--require-packed']
       endif
       test(test_name, test_exe, args: test_args)
       if test_name == 'plugin_recommendations' and git_program.found()

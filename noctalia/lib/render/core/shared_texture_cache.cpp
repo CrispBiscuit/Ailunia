@@ -2,6 +2,9 @@
 
 #include "core/log.h"
 #include "render/backend/render_backend.h"
+#ifdef NOCTALIA_HAVE_ZUI
+#include "render/backend/zui_texture_manager.h"
+#endif
 #include "render/core/image_decoder.h"
 #include "render/core/image_source_log.h"
 #include "render/core/texture_manager.h"
@@ -615,7 +618,7 @@ void SharedTextureCache::upload(
   }
   uploadPixels(
       key, entry, image.pixels.data(), image.width, image.height, image.sourceWidth, image.sourceHeight, image.opaque,
-      image.mipmap
+      image.mipmap, image.packedOpaque
   );
   if (entry.state != EntryState::Ready || !entry.mipmapped) {
     return;
@@ -652,16 +655,28 @@ void SharedTextureCache::upload(
 
 void SharedTextureCache::uploadPixels(
     const EntryKey& key, Entry& entry, const std::uint8_t* pixels, int width, int height, int sourceWidth,
-    int sourceHeight, bool opaque, bool mipmap
+    int sourceHeight, bool opaque, bool mipmap, const std::vector<std::uint8_t>& packedOpaque
 ) {
   if (!makeCurrentFor(key)) {
     return;
   }
   TextureManager* manager = textureManagerFor(key);
   const bool mask = !key.prepared && key.request.kind == SharedTextureKind::AlphaMask;
-  TextureHandle handle = mask
-      ? manager->loadFromPixels(pixels, width, height, TextureDataFormat::Alpha, TextureFilter::Linear, mipmap)
-      : manager->loadFromRgba(pixels, width, height, mipmap);
+  TextureHandle handle;
+#ifdef NOCTALIA_HAVE_ZUI
+  if (!packedOpaque.empty()) {
+    if (auto* zui = dynamic_cast<ZuiTextureManager*>(manager)) {
+      handle = zui->loadPackedOpaque(packedOpaque, width, height);
+    }
+  }
+#else
+  (void)packedOpaque;
+#endif
+  if (!handle.valid()) {
+    handle = mask
+        ? manager->loadFromPixels(pixels, width, height, TextureDataFormat::Alpha, TextureFilter::Linear, mipmap)
+        : manager->loadFromRgba(pixels, width, height, mipmap);
+  }
   if (!handle.valid()) {
     if (key.prepared) {
       kLog.warn("failed to upload prepared image ({}x{})", width, height);
@@ -816,6 +831,11 @@ void SharedTextureCache::workerLoop() {
 }
 
 void SharedTextureCache::pushResult(DecodedImage image) {
+#ifdef NOCTALIA_HAVE_ZUI
+  if (image.opaque && defaultRenderBackendUsesZui()) {
+    image.packedOpaque = ZuiTextureManager::packOpaque(image.pixels);
+  }
+#endif
   {
     std::scoped_lock lock(m_resultMutex);
     m_results.push_back(std::move(image));
