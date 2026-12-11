@@ -35,7 +35,7 @@ if [ -e "$marker" ] || [ -L "$marker" ]; then
   fusermount -u "$run/gvfs" 2>/dev/null || true
   find "$run" -mindepth 1 -maxdepth 1 -type s -name 'wayland-*' -delete
   rm -rf -- "$run"/{bin,cache,config,data,share,state,wallpapers}
-  rm -f -- "$run"/{grim.log,ipc.log,lock-reply.log,noctalia.log,pre-lock.png,shot.png,umbriel.log,umbriel.toml}
+  rm -f -- "$run"/{grim.log,ipc.log,lock-reply.log,noctalia.log,pre-lock.png,pre-record.png,shot.png,umbriel.log,umbriel.toml}
 elif [ -n "$(find "$run" -mindepth 1 -maxdepth 1 -printf x -quit)" ]; then
   echo "run directory contains existing files; select an empty AILUNIA_RUN_DIR: $run" >&2
   exit 1
@@ -381,6 +381,7 @@ case "${AILUNIA_SURFACE:-}" in
     ;;
   screen-recorder-overlay)
     sleep 3
+    grab "$run/pre-record.png"
     ipc plugin noctalia/screen_recorder:service all start region
     sleep 3
     ;;
@@ -412,6 +413,9 @@ if [ "${AILUNIA_LOCK:-0}" = 1 ]; then
   done
 else
   grab "$run/shot.png"
+fi
+if [ "${AILUNIA_SURFACE:-}" = screen-recorder-overlay ]; then
+  python3 "$root/tools/check-recorder-frame.py" "$run/pre-record.png" "$run/shot.png" "${AILUNIA_SCALE:-1}"
 fi
 
 sleep "$seconds"
