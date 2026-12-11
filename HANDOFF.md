@@ -14,6 +14,10 @@
 
 ## 原机验收
 
-用实际笔记本主题、顶栏与显示器打开日历，核对标题、侧栏和两张卡片之间的底板。虚拟机使用软件渲染，无法提供 Intel i915 GEM 测量。原机的 `local/ai-usagebar-rotate` 与 `local/liuguang` 需要原版本。没有改写历史 golden。
+用实际笔记本主题、顶栏与显示器打开日历，核对标题、侧栏和两张卡片之间的底板。虚拟机使用软件渲染，无法提供 Intel i915 GEM 测量。原机的 `local/ai-usagebar-rotate` 与 `local/liuguang` 需要原版本。
+
+录屏插件四边遮罩的原版与修正截图保存在 `evidence/20261211T153435Z-recorder`。本地补丁为 `recorder-flex.patch`，只替换了 Ailunia 的录屏参考图。用未修改的官方插件 1.6.1 测试时，检查会指出下侧未变暗。补丁未提交到插件仓库。
+
+内存三组运行目录为 `evidence/20261211T153205Z-memory`、`20261211T153621Z-memory-trial` 和 `20261211T153951Z-memory-fifo`。最终 Release 的 SHA-256 为 `33a73546f32133d3c61a8192518b0024be5a86f299692ad634df8e34fc8faee9`。虚拟机的旧版归档为 `tools/payload/before-memory-release.tar`，可复制回 `tools/release.tar` 后执行 Smoke 来回滚程序。同机对照与原机测量口径见[内存实测](docs/16-memory.md)。
 
 隔离 Release 构建树通过 `scratch/handoff/arch.sh run` 复用，源码放在 Linux 原生文件系统以避免大小写冲突。日历修复后客体运行的主程序 SHA-256 为 `985fb0f8b7666b03e24b5bdcd5f158bd9d365111dbc86f1f15e80d6d0bf0bbe3`。旧版截图脚本在指定目录内直接清理，新版只接受空目录或自身标记的专用目录，拒绝并发占用；可另选空目录恢复运行。
