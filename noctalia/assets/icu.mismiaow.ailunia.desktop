@@ -2,7 +2,7 @@
 Type=Application
 Name=Ailunia
 Comment=A sleek, customizable desktop shell crafted for Wayland.
-Exec=noctalia --daemon
+Exec=ailunia --daemon
 Icon=icu.mismiaow.ailunia
 Terminal=false
 Categories=Settings;DesktopSettings;
@@ -12,4 +12,4 @@ Keywords=desktop;shell;wayland;
 
 [Desktop Action Settings]
 Name=Open Settings
-Exec=sh -c "noctalia msg settings-open || { noctalia --daemon && noctalia msg settings-open; }"
+Exec=sh -c "ailunia msg settings-open || { ailunia --daemon && ailunia msg settings-open; }"

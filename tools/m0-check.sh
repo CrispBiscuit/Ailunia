@@ -11,9 +11,9 @@ zig build --release=fast
 echo "== zui-shim: headless smoke"
 ./examples/headless-smoke.sh
 
-if [ -x "$root/noctalia/build/noctalia" ]; then
+if [ -x "$root/noctalia/build/ailunia" ]; then
   echo "== noctalia: version"
-  "$root/noctalia/build/noctalia" --version
+  "$root/noctalia/build/ailunia" --version
 else
   echo "== noctalia: build/noctalia missing; run the meson build from docs/09-m0.md"
 fi

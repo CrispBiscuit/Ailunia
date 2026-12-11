@@ -49,7 +49,7 @@ cd zui-shim
 真实 shell（bar/设置向导）的 zui 后端检查：
 
 ```sh
-NOCTALIA_RENDERER=zui ./noctalia/build/noctalia   # 当前图形会话
+NOCTALIA_RENDERER=zui ./noctalia/build/ailunia   # 当前图形会话
 ./tools/zui-app-check.sh                          # 无头 + 截图
 ```
 

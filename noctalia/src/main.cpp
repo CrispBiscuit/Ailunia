@@ -140,7 +140,7 @@ namespace {
     if (std::strcmp(flag, "--version") == 0 || std::strcmp(flag, "-v") == 0) {
       const std::string version = noctalia::build_info::displayVersion();
 #ifdef NOCTALIA_HAVE_ZUI
-      std::println("noctalia {} [zui {} / ailunia-zui {}]", version, ailunia_zui_zui_version(), ailunia_zui_version());
+      std::println("ailunia {} [zui {} / ailunia-zui {}]", version, ailunia_zui_zui_version(), ailunia_zui_version());
 #else
       std::println("noctalia {}", version);
 #endif

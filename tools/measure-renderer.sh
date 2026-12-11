@@ -5,7 +5,13 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 renderer=${1:?usage: measure-renderer.sh zui|gles [seconds] [binary]}
 seconds=${2:-60}
-bin=${3:-$root/noctalia/build-rel/noctalia}
+bin=${3:-$root/noctalia/build-rel/ailunia}
+if [ ! -x "$bin" ]; then
+  bin=$root/noctalia/build-rel/noctalia
+fi
+if [ ! -x "$bin" ]; then
+  bin=$root/noctalia/build/ailunia
+fi
 if [ ! -x "$bin" ]; then
   bin=$root/noctalia/build/noctalia
 fi

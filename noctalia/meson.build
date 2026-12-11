@@ -1127,7 +1127,7 @@ noctalia_core_dep = declare_dependency(
   sources: _protocol_headers,
 )
 
-noctalia_exe = executable('noctalia',
+noctalia_exe = executable('ailunia',
   sources: files('src/main.cpp') + _protocol_headers,
   dependencies: _noctalia_dependencies + [noctalia_ui_codecs_dep],
   include_directories: _noctalia_inc,
@@ -1141,10 +1141,15 @@ noctalia_exe = executable('noctalia',
   install: true,
 )
 
+install_symlink('noctalia',
+  install_dir: get_option('bindir'),
+  pointing_to: 'ailunia',
+)
+
 noctalia_session_config = configuration_data()
 noctalia_session_config.set(
   'NOCTALIA_EXECUTABLE',
-  get_option('prefix') / get_option('bindir') / 'noctalia',
+  get_option('prefix') / get_option('bindir') / 'ailunia',
 )
 configure_file(
   input: 'assets/icu.mismiaow.ailunia.service.in',

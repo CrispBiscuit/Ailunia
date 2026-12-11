@@ -3,7 +3,10 @@
 # then capture the screen. The bar must show boxes, text and icons.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-bin=${NOCTALIA_BIN:-$root/noctalia/build/noctalia}
+bin=${NOCTALIA_BIN:-$root/noctalia/build/ailunia}
+if [ ! -x "$bin" ]; then
+  bin=$root/noctalia/build/noctalia
+fi
 run=${AILUNIA_RUN_DIR:-/tmp/opencode/ailunia-zui-app}
 seconds=${AILUNIA_SECONDS:-8}
 config_home=$run/config
