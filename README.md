@@ -80,3 +80,4 @@ zui 版 Noctalia：用 **zui (Zig/Vulkan)** 替换 noctalia 的 **GLES + Cairo/P
 [`HANDOVER.md`](HANDOVER.md)。
 
 从该快照继续核对的锁屏基线、纹理回归及本机验收范围见 [续接记录](HANDOFF.md)。
+控制中心日历底板的修复前后截图、CachyOS 下的点击与滚轮实测、其余界面的回归结果见[桌面体验审查](docs/15-ux-audit.md)。

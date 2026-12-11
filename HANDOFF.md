@@ -1,29 +1,19 @@
-# Ailunia 本地续接 · 2026-12-11
+# Ailunia 续接 · 2026-12-11
 
-起点为 `master@59e668a`，工作分支为 `handoff/renderer-validation`。本轮范围是本机可核对的交接项。原作者记录见 [HANDOVER.md](HANDOVER.md)。
+当前分支 `followup/umbriel-validation`，基于 `master@d731782`。原交接来自 `master@59e668a`。PR #1 的锁屏原图、校验器和跨管理器纹理键修复已合并。目标机锁屏 changed 0.00%、mean 0.002%。[PR #1](https://github.com/lovesion/Ailunia/pull/1) · [维护者原图](https://github.com/lovesion/Ailunia/pull/1#issuecomment-7622628848)
 
-## 锁屏与测试入口
+本轮修复、日历三处像素对照、六个未通过的历史 golden 及剩余体验风险集中在[桌面体验审查](docs/15-ux-audit.md)。分支可单独交付，回退本轮提交即可恢复基线行为。测试未改动笔记本配置。
 
-- [锁屏参考图](tests/golden/lockscreen.png) 取自维护者提交 `e70771f`。此前恢复的 `111befc` 历史截图与当前目标机画面相差 16.59%。维护者用本分支 Release 版重新采图后复测，changed 为 0.00%，mean 为 0.002%。入库 PNG 的 SHA-256 与维护者公布的值一致。[原图与复测记录](https://github.com/lovesion/Ailunia/pull/1#issuecomment-7622628848)
-- 普通锁屏截图必须取得锁定确认，并在最终保存的同一帧上通过尺寸、桌面差异和默认登录面板横边检查。显式冻结的转场继续使用转场基线。[脚本](tools/zui-app-check.sh) · [判定](tools/check-lock-frame.py)
-- 实际参考图通过，原桌面图、模糊桌面、黑屏、不同尺寸图均被拒绝。用固定桌面驱动 `golden-check.sh --update`，即使提供已锁定日志仍在写入前退出。未知 golden/parity 场景、空插件集返回失败。交接中提到的 `dock` 没有对应 parity 用例。
+## 本机路径
 
-## 纹理与交互
+- 源码位于 `D:\Github\Ailunia`。核查日志与工作介质索引位于 `scratch/handoff/vm-followup/`。
+- 虚拟机位于 `E:\VMs\Ailunia-CachyOS`，说明见该目录的 `README.md`。独立 UEFI VHDX 使用 7.3.7-2-cachyos 内核和 umbriel 1.0.0，虚拟化类型为 KVM。测试期间客体无网卡，Wayland 客户端使用普通用户。
+- `evidence/20261211T150353Z-audit` 保存 golden、parity 与插件原始截图归档、日志及插件版本。该轮 Meson 日志目录缺失，测试在启动前退出。
+- `evidence/20261211T151814Z-followup` 保存新旧版日历截图、两个缩放的滚轮/点击前后图、214 项客体测试日志与独立返回码。`evidence/20261211T152144Z-styles` 保存柔和/玻璃截图、目录保护和失败 IPC 验证。二者均自动关机。
+- Windows 命令可从虚拟机目录执行。控制台用 `.\Start-CachyOS.ps1 -Mode Console`，日历用 `-Mode Calendar`，单测用 `-Mode Unit`。VHDX 使用独占锁。验证入口在客体暂时授予测试用户软件渲染所需的 `/dev/udmabuf` 访问权，退出时撤回。客体修改可由新旧二进制包对照，宿主未注册 Hyper-V 机器。
 
-- 同一显示上的 shell 和壁纸后端可共用 atlas。旧实现的不同管理器会生成相同的图片键，局部更新后再复用槽位也可能撞键。新实现每次创建或更新图片都取进程内唯一修订号，并直接查询共享 atlas；每个表面原先维护的上传键集合已移除。新测试在旧实现复现跨管理器碰撞，在新实现检查复用与更新。[回归测试](noctalia/tests/zui_texture_keys_test.cpp)
-- 5 秒一次的内存日志现读取 trim 调用后的计数。上游两项 Zig 单测验证了仍有画布引用时保留图片，以及等待各画布的 fence 后才释放图像。192 MiB 是图片预算；这些证据无法给出 Intel 驱动的 GEM 总量。
-- zui 阴影片元当前对轮廓内部也着色，GLES 会扣掉内部覆盖；尚缺卡片外沿的当前像素对照。`Scene` 比较同序位置的哈希、边界和变换，shim 当前未给绘制项传入 zui 缓动配置。每帧重新编号属实，其与点击失效的因果关系待复现。[着色器](third_party/zui/src/shaders/zui.frag) · [场景比较](third_party/zui/src/scene.zig)
+## 原机验收
 
-## 环境与后续验收
+用实际笔记本主题、顶栏与显示器打开日历，核对标题、侧栏和两张卡片之间的底板。虚拟机使用软件渲染，无法提供 Intel i915 GEM 测量。原机的 `local/ai-usagebar-rotate` 与 `local/liuguang` 需要原版本。没有改写历史 golden。
 
-Windows 工作区为 `D:\Github\Ailunia`。Ubuntu-Codex 中以 bubblewrap 隔离 Arch 用户空间，使用 GCC 16.2.1、Zig 0.17.1 和 umbriel 1.0.0。源码在 Linux 原生文件系统构建，Windows 挂载盘的大小写行为会让项目 `VERSION` 遮蔽 C++ 标准头 `<version>`。
-
-Release 主程序和 PAM helper 均链接成功，`ailunia --version` 输出 `ailunia v5.7.0 [zui 0.1.2 / ailunia-zui 0.3.0]`。Meson 的 `zui_texture_keys` 为 1/1。Linux 二进制副本在本地 `scratch/handoff/bin/`；`scratch/handoff/acceptance.log` 记录 SHA-256、Meson 结果和正式锁屏入口的首个错误。可用以下命令复用本机编译环境。
-
-```powershell
-wsl -d Ubuntu-Codex --exec bash /mnt/d/Github/Ailunia/scratch/handoff/arch.sh run /work/build/ailunia --version
-```
-
-WSL 的软件 EGL 已初始化着色器，随后因缺少 `/dev/udmabuf` 无法创建 wlroots allocator。内核配置为 `# CONFIG_UDMABUF is not set`，普通用户也无 DRM 渲染节点读写权限。此机没有原作者的插件集或 i915 调试接口。
-
-锁屏单项已有目标机复测记录。后续在具备图形设备的 umbriel 主机上执行全量 golden、`parity-check.sh --gate` 和实际安装插件的 `plugin-check.sh`，再采集交互和 GEM 数据。构建目录之外运行时请显式设置 `NOCTALIA_BIN` 指向本次构建。操作使用私有 headless 会话，原作者的 autostart 保持原配置。
+隔离 Release 构建树通过 `scratch/handoff/arch.sh run` 复用，源码放在 Linux 原生文件系统以避免大小写冲突。日历修复后客体运行的主程序 SHA-256 为 `985fb0f8b7666b03e24b5bdcd5f158bd9d365111dbc86f1f15e80d6d0bf0bbe3`。旧版截图脚本在指定目录内直接清理，新版只接受空目录或自身标记的专用目录，拒绝并发占用；可另选空目录恢复运行。
