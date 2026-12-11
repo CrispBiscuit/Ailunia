@@ -21,10 +21,18 @@ void RenderBackend::abandonExtensions() noexcept {
   }
 }
 
-std::unique_ptr<RenderBackend> createDefaultRenderBackend() {
+bool defaultRenderBackendUsesZui() {
 #ifdef NOCTALIA_HAVE_ZUI
   const char* renderer = std::getenv("NOCTALIA_RENDERER");
-  if (renderer == nullptr || std::strcmp(renderer, "zui") == 0) {
+  return renderer == nullptr || std::strcmp(renderer, "zui") == 0;
+#else
+  return false;
+#endif
+}
+
+std::unique_ptr<RenderBackend> createDefaultRenderBackend() {
+#ifdef NOCTALIA_HAVE_ZUI
+  if (defaultRenderBackendUsesZui()) {
     return std::make_unique<ZuiRenderBackend>();
   }
 #endif
