@@ -1278,6 +1278,10 @@ if build_tests
     'webp_decoder',
   ]
 
+  if get_option('zui')
+    _ui_test_names += ['zui_texture_keys']
+  endif
+
   _cpp_test_names = [
     'annotation_document',
     'annotation_raster',

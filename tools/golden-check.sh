@@ -5,6 +5,7 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 base=${AILUNIA_GOLDEN_DIR:-/tmp/opencode/ailunia-golden}
 update=0
+checked=0
 if [ "${1:-}" = "--update" ]; then
   update=1
 fi
@@ -35,6 +36,7 @@ check() {
   if [ -n "${AILUNIA_GOLDEN_ONLY:-}" ] && [ "$name" != "$AILUNIA_GOLDEN_ONLY" ]; then
     return 0
   fi
+  checked=$((checked + 1))
   local run=$base/run-$name-$$ log=$base/check-$name.log
   local -a env_args=(
     "AILUNIA_RUN_DIR=$run"
@@ -46,6 +48,9 @@ check() {
   fi
   if [ "$lock" = "1" ]; then
     env_args+=("AILUNIA_LOCK=1" "AILUNIA_LOCK_WALLPAPER=$lock_wallpaper" "AILUNIA_SECONDS=20")
+    if [ "$name" = "lockscreen" ]; then
+      env_args+=("AILUNIA_LOCK_TRANSITION_MS=0")
+    fi
   fi
   if [ "$surface" = "lockscreen-transition" ]; then
     env_args+=(
@@ -90,13 +95,19 @@ warnings.filterwarnings("ignore", category=DeprecationWarning)
 
 shot_path, baseline_path, update, crop, name = sys.argv[1], Path(sys.argv[2]), sys.argv[3] == "1", sys.argv[4], sys.argv[5]
 left, top, right, bottom = (int(v) for v in crop.split(","))
-shot = Image.open(shot_path).convert("RGB").crop((left, top, right, bottom))
+shot = Image.open(shot_path).convert("RGB")
+if not (0 <= left < right <= shot.width and 0 <= top < bottom <= shot.height):
+    sys.exit(f"golden: {name} crop {crop} outside screenshot {shot.size}")
+shot = shot.crop((left, top, right, bottom))
 
-if update or not baseline_path.exists():
+if update:
     baseline_path.parent.mkdir(parents=True, exist_ok=True)
     shot.save(baseline_path)
     print(f"golden: {name} baseline written to {baseline_path}")
     sys.exit(0)
+
+if not baseline_path.is_file():
+    sys.exit(f"golden: missing reference {baseline_path}; use --update to create it")
 
 baseline = Image.open(baseline_path).convert("RGB")
 if baseline.size != shot.size:
@@ -136,4 +147,8 @@ check plugin-desktop-widget "" 0 "$root/tests/golden/plugin-desktop-widget.png" 
 check plugin-wallpaper-mask "" 0 "$root/tests/golden/plugin-wallpaper-mask.png" "360,150,920,570" plugin-wallpaper-mask
 check screen-recorder-overlay "" 0 "$root/tests/golden/screen-recorder-overlay.png" "260,100,1020,640" screen-recorder-overlay
 
+if (( checked == 0 )); then
+  echo "golden: unknown surface $AILUNIA_GOLDEN_ONLY" >&2
+  exit 1
+fi
 echo "golden: ok"

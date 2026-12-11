@@ -85,15 +85,16 @@ awk '/^Rss:/{r=$2}/^Pss:/{p=$2}/^Pss_File:/{f=$2}/^Pss_Anon:/{a=$2}
 
 ```sh
 ./tools/golden-check.sh            # 与 tests/golden/bar.png 比对
-./tools/golden-check.sh --update   # 重建基线
+AILUNIA_GOLDEN_ONLY=lockscreen ./tools/golden-check.sh --update   # 仅更新锁屏
 ```
 
 完整流程：
 
 1. 固定输出分辨率与缩放（3840×2160 @1.5）。
 2. 每个界面截图：bar、启动器、控制中心、设置、通知、锁屏、OSD、剪贴板。
-   锁屏会先拍一张上锁前的桌面，再轮询到画面变化为止（默认最多 20 s，
-   `AILUNIA_LOCK_READY_TIMEOUT` 可调），避免无头首帧偏慢被当成锁屏没出现。
+   普通锁屏先拍桌面，发出锁屏 IPC，等合成器确认已锁定，再检查截图尺寸、画面变化和默认登录面板的横边。
+   通过检查的同一帧进入比对或更新。等待超时会报错，默认 20 s，可用 `AILUNIA_LOCK_READY_TIMEOUT` 调整。
+   锁屏转场用例按指定进度停帧，只等待锁定确认和截图成功。
 3. 与基线做像素 diff，阈值 3%（允许抗锯齿差异）。
 4. 失败时输出 diff 图，人工判断是"设计差异"还是"回归"。
 

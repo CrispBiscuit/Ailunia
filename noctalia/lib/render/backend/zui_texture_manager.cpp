@@ -3,6 +3,7 @@
 #include "core/log.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -33,8 +34,6 @@ ZuiTextureManager::ZuiTextureManager() = default;
 ZuiTextureManager::~ZuiTextureManager() { cleanup(); }
 
 TextureHandle ZuiTextureManager::addRecord(Record record) {
-  record.revision = ++m_revision;
-
   std::uint32_t index = 0;
   if (!m_free.empty()) {
     index = m_free.back();
@@ -46,7 +45,7 @@ TextureHandle ZuiTextureManager::addRecord(Record record) {
   }
 
   Record& stored = m_records[index];
-  rebuildBaseKey(stored, index);
+  rebuildBaseKey(stored);
 
   return TextureHandle{
       .id = TextureId{index + 1},
@@ -58,8 +57,10 @@ TextureHandle ZuiTextureManager::addRecord(Record record) {
   };
 }
 
-void ZuiTextureManager::rebuildBaseKey(Record& record, std::uint32_t index) {
-  record.baseKey = std::format("t{}.{}", index + 1, record.revision);
+void ZuiTextureManager::rebuildBaseKey(Record& record) {
+  // All texture managers on the same Wayland display share a zui atlas.
+  static std::atomic<std::uint64_t> nextRevision{1};
+  record.baseKey = std::format("t{:x}", nextRevision.fetch_add(1, std::memory_order_relaxed));
   record.tinted.clear();
 }
 
@@ -279,8 +280,7 @@ bool ZuiTextureManager::updateSubImage(
     std::memcpy(dst, src, static_cast<std::size_t>(width) * channels);
   }
 
-  ++record->revision;
-  rebuildBaseKey(*record, handle.id.value() - 1U);
+  rebuildBaseKey(*record);
   return true;
 }
 

@@ -18,15 +18,11 @@ if [ ! -x "$bin" ]; then
 fi
 
 fusermount -u "$run/gvfs" 2>/dev/null || true
-# Fakes from an earlier headless run can survive and be adopted as an active
-# recorder, which would suppress a fresh region overlay.
-pkill -f "/tmp/opencode/.*/bin/[g]pu-screen-recorder" 2>/dev/null || true
 rm -rf "$run" 2>/dev/null || { sleep 1; rm -rf "$run" 2>/dev/null || true; }
-mkdir -p "$run/wallpapers" "$config_home/noctalia" "$state_home"
+mkdir -p "$run/wallpapers" "$config_home/noctalia/local-plugins" "$state_home"
 cp "$root/noctalia/assets/noctalia-wallpaper.png" "$run/wallpapers/ailunia.png"
 plugin_src="$HOME/.config/noctalia/local-plugins/liuguang"
 if [ -d "$plugin_src" ]; then
-  mkdir -p "$config_home/noctalia/local-plugins"
   cp -a "$plugin_src" "$config_home/noctalia/local-plugins/"
 fi
 cp -a "$root/tests/fixtures/plugins/ailunia-fixture" "$config_home/noctalia/local-plugins/"
@@ -42,7 +38,7 @@ printf '640x360+320+180'
 EOF
   cat >"$run/bin/gpu-screen-recorder" <<'EOF'
 #!/bin/sh
-sleep 600
+tail --pid="$AILUNIA_TEST_COMPOSITOR_PID" -f /dev/null
 EOF
   chmod +x "$run/bin/slurp" "$run/bin/gpu-screen-recorder"
   export PATH="$run/bin:$PATH"
@@ -199,7 +195,18 @@ fi
 WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=gles2 WLR_LIBINPUT_NO_DEVICES=1 LIBSEAT_BACKEND=noop \
   umbriel -c "$run/umbriel.toml" >"$run/umbriel.log" 2>&1 &
 umbriel_pid=$!
-disown "$umbriel_pid" 2>/dev/null || true
+export AILUNIA_TEST_COMPOSITOR_PID=$umbriel_pid
+cleanup() {
+  if [ -n "${app_pid:-}" ]; then
+    kill -TERM -- "-$app_pid" 2>/dev/null || true
+    sleep 1
+    kill -KILL -- "-$app_pid" 2>/dev/null || true
+  fi
+  kill "$umbriel_pid" 2>/dev/null || true
+  wait "$umbriel_pid" 2>/dev/null || true
+  fusermount -u "$run/gvfs" 2>/dev/null || true
+}
+trap cleanup EXIT
 
 display=""
 for _ in $(seq 100); do
@@ -226,7 +233,7 @@ XDG_CONFIG_HOME="$config_home" XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$run
   WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" \
   NOCTALIA_RENDERER="${AILUNIA_RENDERER:-zui}" \
   AILUNIA_MASK_WALLPAPER="${AILUNIA_MASK_WALLPAPER:-$root/noctalia/assets/noctalia-wallpaper.png}" \
-  dbus-run-session -- "$bin" \
+  setsid dbus-run-session -- "$bin" \
   >"$run/noctalia.log" 2>&1 &
 app_pid=$!
 
@@ -234,58 +241,27 @@ sleep 4
 if ! kill -0 "$app_pid" 2>/dev/null; then
   echo "noctalia exited before the screenshot" >&2
   tail -40 "$run/noctalia.log" >&2
-  kill -9 "$umbriel_pid" 2>/dev/null || true
   exit 1
 fi
 
-ipc() {
+send_msg() {
   XDG_CONFIG_HOME="$config_home" XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$run/cache" \
     XDG_DATA_HOME="$run/data" WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" \
-    "$bin" msg "$@" >>"$run/ipc.log" 2>&1 || true
+    "$bin" msg "$@"
+}
+
+ipc() {
+  send_msg "$@" >>"$run/ipc.log" 2>&1 || true
 }
 
 grab() {
-  WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" grim "$1" 2>/dev/null || true
+  WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" grim "$1" 2>"$run/grim.log"
 }
 
 if [ "${AILUNIA_LOCK:-0}" = "1" ]; then
   grab "$run/pre-lock.png"
-  XDG_CONFIG_HOME="$config_home" XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$run/cache" \
-    XDG_DATA_HOME="$run/data" WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" \
-    "$bin" msg session lock >/dev/null 2>&1 || true
+  send_msg session lock >"$run/lock-reply.log" || { cat "$run/lock-reply.log" >&2; exit 1; }
   sleep "${AILUNIA_LOCK_WAIT:-8}"
-  if [ -z "${AILUNIA_SURFACE:-}" ] && [ -z "${AILUNIA_LOCK_TRANSITION_PROGRESS:-}" ] \
-      && [ -s "$run/pre-lock.png" ]; then
-    # The first lock frame can be delayed under headless (D-Bus/MPRIS, font atlas
-    # or GPU warm-up). Probe until the screen changes so a slow start is not
-    # mistaken for "no lock screen".
-    probes=${AILUNIA_LOCK_READY_TIMEOUT:-20}
-    while [ "$probes" -gt 0 ]; do
-      grab "$run/lock-probe.png"
-      if python3 - "$run/pre-lock.png" "$run/lock-probe.png" <<'PY'
-import sys
-import warnings
-
-warnings.filterwarnings("ignore", category=DeprecationWarning)
-try:
-    from PIL import Image, ImageChops
-    before = Image.open(sys.argv[1]).convert("RGB")
-    after = Image.open(sys.argv[2]).convert("RGB")
-except Exception:
-    raise SystemExit(1)
-if before.size != after.size:
-    raise SystemExit(0)
-pixels = list(ImageChops.difference(before, after).getdata())
-changed = sum(1 for r, g, b in pixels if max(r, g, b) > 8)
-raise SystemExit(0 if changed / len(pixels) > 0.05 else 1)
-PY
-      then
-        break
-      fi
-      probes=$((probes - 1))
-      sleep 1
-    done
-  fi
 fi
 
 WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" umbriel msg cheatsheet-close >/dev/null 2>&1 || true
@@ -372,23 +348,37 @@ case "${AILUNIA_SURFACE:-}" in
     ;;
 esac
 
-WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" grim "$run/shot.png" 2>"$run/grim.log" || true
+lock_frame_ready() {
+  grep -Fq 'session is locked' "$run/noctalia.log" || return 1
+  grab "$run/shot.png" || return 1
+  if [ "${AILUNIA_SURFACE:-}" = lockscreen-transition ] && [ -n "${AILUNIA_LOCK_TRANSITION_PROGRESS:-}" ]; then
+    return 0
+  fi
+  python3 "$root/tools/check-lock-frame.py" "$run/pre-lock.png" "$run/shot.png"
+}
+
+if [ "${AILUNIA_LOCK:-0}" = 1 ]; then
+  deadline=$((SECONDS + ${AILUNIA_LOCK_READY_TIMEOUT:-20}))
+  until lock_frame_ready; do
+    if (( SECONDS >= deadline )); then
+      echo "lock frame did not become ready; see $run/noctalia.log and $run/grim.log" >&2
+      exit 1
+    fi
+    sleep 1
+  done
+else
+  grab "$run/shot.png"
+fi
 
 sleep "$seconds"
-kill "$app_pid" 2>/dev/null || true
-pkill -TERM -f "$bin" 2>/dev/null || true
-sleep 1
-pkill -KILL -f "$bin" 2>/dev/null || true
-kill -9 "$umbriel_pid" 2>/dev/null || true
-pkill -f "/tmp/opencode/.*/bin/[g]pu-screen-recorder" 2>/dev/null || true
 
 if [ "${AILUNIA_RENDERER:-zui}" = "zui" ] && ! grep -q "renderer: zui" "$run/noctalia.log"; then
   echo "zui backend was not selected" >&2
   tail -40 "$run/noctalia.log" >&2
   exit 1
 fi
-if grep -q "zui: submit failed" "$run/noctalia.log"; then
-  echo "zui submit failed" >&2
+if grep -Eq 'zui: (submit|picture upload) failed' "$run/noctalia.log"; then
+  echo "zui submit or picture upload failed" >&2
   grep "zui:" "$run/noctalia.log" >&2
   exit 1
 fi
@@ -398,7 +388,6 @@ if [ ! -s "$run/shot.png" ]; then
   exit 1
 fi
 
-fusermount -u "$run/gvfs" 2>/dev/null || true
 echo "screenshot: $run/shot.png"
 echo "log: $run/noctalia.log"
 echo "zui app check: ok"

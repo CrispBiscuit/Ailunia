@@ -8,9 +8,7 @@
 
 #include <cstdint>
 #include <memory>
-#include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 struct wl_surface;
@@ -44,7 +42,6 @@ private:
   std::uint32_t m_height = 0;
   float m_scale = 1.0F;
   bool m_createFailedLogged = false;
-  std::unordered_set<std::string> m_uploaded;
 };
 
 // M1 zui backend. Rectangles, gradients, pictures and transformed glyph quads

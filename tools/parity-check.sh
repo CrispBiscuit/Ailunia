@@ -7,6 +7,7 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 base=${AILUNIA_PARITY_DIR:-/tmp/opencode/ailunia-parity}
 gate=0
+checked=0
 if [ "${1:-}" = "--gate" ]; then
   gate=1
 fi
@@ -21,6 +22,7 @@ check() {
   if [ -n "${AILUNIA_PARITY_ONLY:-}" ] && [ "$name" != "$AILUNIA_PARITY_ONLY" ]; then
     return 0
   fi
+  checked=$((checked + 1))
   local -a results=()
   for renderer in zui gles; do
     local run=$base/run-$name-$renderer
@@ -77,11 +79,15 @@ warnings.filterwarnings("ignore", category=DeprecationWarning)
 
 name, crop, zui_path, gles_path, gate = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] == "1"
 left, top, right, bottom = (int(v) for v in crop.split(","))
-a = Image.open(zui_path).convert("RGB").crop((left, top, right, bottom))
-b = Image.open(gles_path).convert("RGB").crop((left, top, right, bottom))
+a = Image.open(zui_path).convert("RGB")
+b = Image.open(gles_path).convert("RGB")
 if a.size != b.size:
     print(f"parity: {name} size mismatch zui={a.size} gles={b.size}", file=sys.stderr)
     sys.exit(1)
+if not (0 <= left < right <= a.width and 0 <= top < bottom <= a.height):
+    sys.exit(f"parity: {name} crop {crop} outside screenshot {a.size}")
+a = a.crop((left, top, right, bottom))
+b = b.crop((left, top, right, bottom))
 diff = ImageChops.difference(a, b)
 pixels = list(diff.getdata())
 changed = sum(1 for r, g, bl in pixels if max(r, g, bl) > 8)
@@ -114,4 +120,8 @@ check screen-corners-br "1216,656,1280,720" screen-corners
 check plugin-layer "20,592,452,700" plugin-layer
 check plugin-desktop-widget "440,258,842,462" plugin-desktop-widget
 
+if (( checked == 0 )); then
+  echo "parity: unknown surface $AILUNIA_PARITY_ONLY" >&2
+  exit 1
+fi
 echo "parity: ok"
