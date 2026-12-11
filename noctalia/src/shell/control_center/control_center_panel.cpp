@@ -1,4 +1,5 @@
 #include "shell/control_center/control_center_panel.h"
+#include "shell/panel/panel_surface_style.h"
 
 #include "compositors/compositor_platform.h"
 #include "config/config_service.h"
@@ -94,6 +95,12 @@ float ControlCenterPanel::preferredWidth() const {
 
 PanelPlacement ControlCenterPanel::panelPlacement() const noexcept {
   return m_config == nullptr ? PanelPlacement::Attached : m_config->config().shell.panel.controlCenterPlacement;
+}
+
+float ControlCenterPanel::attachedBackgroundOpacityOverride() const noexcept {
+  // Keep the full panel readable when its host bar is transparent. The user's
+  // Solid, Soft and Glass panel setting applies in both placements.
+  return shell::panel_surface::backgroundOpacity(m_config);
 }
 
 bool ControlCenterPanel::dismissTransientUi() {

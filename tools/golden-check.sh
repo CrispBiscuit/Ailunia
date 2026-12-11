@@ -11,13 +11,13 @@ if [ "${1:-}" = "--update" ]; then
 fi
 
 bin=${NOCTALIA_BIN:-$root/noctalia/build-rel/ailunia}
-if [ ! -x "$bin" ]; then
+if [ -z "${NOCTALIA_BIN:-}" ] && [ ! -x "$bin" ]; then
   bin=$root/noctalia/build-rel/noctalia
 fi
-if [ ! -x "$bin" ]; then
+if [ -z "${NOCTALIA_BIN:-}" ] && [ ! -x "$bin" ]; then
   bin=$root/noctalia/build/ailunia
 fi
-if [ ! -x "$bin" ]; then
+if [ -z "${NOCTALIA_BIN:-}" ] && [ ! -x "$bin" ]; then
   bin=$root/noctalia/build/noctalia
 fi
 if [ ! -x "$bin" ]; then

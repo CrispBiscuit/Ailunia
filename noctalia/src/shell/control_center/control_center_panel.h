@@ -99,6 +99,8 @@ public:
   float preferredWidth() const override;
   float preferredHeight() const override { return scaled(520.0F); }
   PanelPlacement panelPlacement() const noexcept override;
+  bool inheritsBarBackgroundOpacity() const noexcept override { return false; }
+  float attachedBackgroundOpacityOverride() const noexcept override;
   bool showsSidebar() const noexcept { return m_showSidebar; }
 
 private:

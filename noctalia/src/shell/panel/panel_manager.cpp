@@ -2759,19 +2759,14 @@ void PanelManager::onConfigReloaded() {
     m_layerSurface->setLayer(attachedLayer);
     m_panelLayer = attachedLayer;
   }
-  bool changed = false;
-  if (m_activePanel->inheritsBarBackgroundOpacity()) {
-    const float newOpacity = barConfig.backgroundOpacity;
-    if (std::abs(newOpacity - m_attachedBackgroundOpacity) >= 0.001F) {
-      m_attachedBackgroundOpacity = newOpacity;
-      m_activePanel->setPanelCardOpacity(shell::panel_surface::cardOpacity(m_config, m_attachedBackgroundOpacity));
-      changed = true;
-    }
-  }
-  if (!changed) {
+  const float newOpacity = m_activePanel->inheritsBarBackgroundOpacity()
+      ? barConfig.backgroundOpacity
+      : m_activePanel->attachedBackgroundOpacityOverride();
+  if (std::abs(newOpacity - m_attachedBackgroundOpacity) < 0.001F) {
     return;
   }
-
+  m_attachedBackgroundOpacity = newOpacity;
+  m_activePanel->setPanelCardOpacity(shell::panel_surface::cardOpacity(m_config, newOpacity));
   applyAttachedDecorationStyle();
   if (m_surface != nullptr) {
     m_surface->requestRedraw();
