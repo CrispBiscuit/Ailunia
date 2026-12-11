@@ -94,6 +94,10 @@ while IFS=$'\t' read -r kind id plugin path; do
 done <<<"$entries"
 
 echo "plugin: $ok/$count ok, $fail failed, $skip skipped"
+if [ "$count" -eq 0 ]; then
+  echo "plugin: no installed entries matched" >&2
+  exit 1
+fi
 if [ "$fail" != "0" ]; then
   exit 1
 fi

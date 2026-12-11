@@ -78,3 +78,5 @@ zui 版 Noctalia：用 **zui (Zig/Vulkan)** 替换 noctalia 的 **GLES + Cairo/P
 
 当前实现状态、已知问题、构建/验证/调试方法和建议顺序见
 [`HANDOVER.md`](HANDOVER.md)。
+
+从该快照继续核对的锁屏基线、纹理回归及本机验收范围见 [续接记录](HANDOFF.md)。
