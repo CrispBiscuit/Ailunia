@@ -20,4 +20,6 @@
 
 内存三组运行目录为 `evidence/20261211T153205Z-memory`、`20261211T153621Z-memory-trial` 和 `20261211T153951Z-memory-fifo`。最终 Release 的 SHA-256 为 `33a73546f32133d3c61a8192518b0024be5a86f299692ad634df8e34fc8faee9`。虚拟机的旧版归档为 `tools/payload/before-memory-release.tar`，可复制回 `tools/release.tar` 后执行 Smoke 来回滚程序。同机对照与原机测量口径见[内存实测](docs/16-memory.md)。
 
+2026-12-12 的图片备份优化在正式版 `bda3824eb3c55da9e1e141dfe0a84c2ca06dbab2076e09157e80f3f68a32c60e` 上复验。客体 `evidence/20261211T160441Z-ship` 存本轮无探针采样、同日原图与全量 golden。带计数器的基线、图集试验、图片备份试验分别在 `155119Z-profile`、`155441Z-tuned`、`160052Z-accept`（同一 UTC 日期前缀）。临时计数器只在隔离编译副本使用。虚拟机要回退到上一轮低内存版，将 `tools/payload/before-anonymous-release.tar` 复制回 `tools/release.tar` 再执行 Smoke。[原始计数](docs/assets/anonymous-memory.csv)
+
 隔离 Release 构建树通过 `scratch/handoff/arch.sh run` 复用，源码放在 Linux 原生文件系统以避免大小写冲突。日历修复后客体运行的主程序 SHA-256 为 `985fb0f8b7666b03e24b5bdcd5f158bd9d365111dbc86f1f15e80d6d0bf0bbe3`。旧版截图脚本在指定目录内直接清理，新版只接受空目录或自身标记的专用目录，拒绝并发占用；可另选空目录恢复运行。
