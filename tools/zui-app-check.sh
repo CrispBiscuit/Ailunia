@@ -2,9 +2,11 @@
 # M1 smoke: run noctalia on the zui backend in a private headless umbriel session,
 # then capture the screen. The bar must show boxes, text and icons.
 set -euo pipefail
+# Keep the background launcher in our group until setsid makes it the session leader.
+set +m
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 bin=${NOCTALIA_BIN:-$root/noctalia/build/ailunia}
-if [ ! -x "$bin" ]; then
+if [ -z "${NOCTALIA_BIN:-}" ] && [ ! -x "$bin" ]; then
   bin=$root/noctalia/build/noctalia
 fi
 run=${AILUNIA_RUN_DIR:-/tmp/opencode/ailunia-zui-app}
@@ -17,8 +19,30 @@ if [ ! -x "$bin" ]; then
   exit 1
 fi
 
-fusermount -u "$run/gvfs" 2>/dev/null || true
-rm -rf "$run" 2>/dev/null || { sleep 1; rm -rf "$run" 2>/dev/null || true; }
+mkdir -p -- "$run"
+if [ -L "$run" ] || [ ! -O "$run" ]; then
+  echo "select an owned run directory: $run" >&2
+  exit 1
+fi
+exec {run_lock}<"$run"
+flock -n "$run_lock" || { echo "run directory is busy: $run" >&2; exit 1; }
+marker=$run/.ailunia-smoke-run
+if [ -e "$marker" ] || [ -L "$marker" ]; then
+  if [ ! -f "$marker" ] || [ -L "$marker" ] || [ ! -O "$marker" ]; then
+    echo "invalid run directory marker: $marker" >&2
+    exit 1
+  fi
+  fusermount -u "$run/gvfs" 2>/dev/null || true
+  find "$run" -mindepth 1 -maxdepth 1 -type s -name 'wayland-*' -delete
+  rm -rf -- "$run"/{bin,cache,config,data,share,state,wallpapers}
+  rm -f -- "$run"/{grim.log,ipc.log,lock-reply.log,noctalia.log,pre-lock.png,pre-record.png,shot.png,umbriel.log,umbriel.toml}
+elif [ -n "$(find "$run" -mindepth 1 -maxdepth 1 -printf x -quit)" ]; then
+  echo "run directory contains existing files; select an empty AILUNIA_RUN_DIR: $run" >&2
+  exit 1
+else
+  touch "$marker"
+fi
+chmod 700 "$run"
 mkdir -p "$run/wallpapers" "$config_home/noctalia/local-plugins" "$state_home"
 cp "$root/noctalia/assets/noctalia-wallpaper.png" "$run/wallpapers/ailunia.png"
 plugin_src="$HOME/.config/noctalia/local-plugins/liuguang"
@@ -26,8 +50,16 @@ if [ -d "$plugin_src" ]; then
   cp -a "$plugin_src" "$config_home/noctalia/local-plugins/"
 fi
 cp -a "$root/tests/fixtures/plugins/ailunia-fixture" "$config_home/noctalia/local-plugins/"
-if [ -n "${AILUNIA_PLUGIN_PATH:-}" ]; then
-  cp -a "$AILUNIA_PLUGIN_PATH" "$config_home/noctalia/local-plugins/"
+plugin_path=${AILUNIA_PLUGIN_PATH:-}
+if [ "${AILUNIA_SURFACE:-}" = screen-recorder-overlay ] && [ -z "$plugin_path" ]; then
+  plugin_path=$HOME/.local/state/noctalia/plugins/materialized/official/screen_recorder
+fi
+if [ -n "$plugin_path" ]; then
+  if [ ! -f "$plugin_path/plugin.toml" ]; then
+    echo "missing plugin manifest: $plugin_path/plugin.toml" >&2
+    exit 1
+  fi
+  cp -a "$plugin_path" "$config_home/noctalia/local-plugins/"
 fi
 export XDG_RUNTIME_DIR="$run"
 if [ "${AILUNIA_SURFACE:-}" = "screen-recorder-overlay" ]; then
@@ -121,6 +153,30 @@ start = ["launcher", "wallpaper"]
 center = __BAR_CENTER__
 end = __BAR_END__
 EOF
+if [ "${AILUNIA_GOLDEN_FIXTURE:-0}" = 1 ]; then
+  if [ "${AILUNIA_SURFACE:-}" = launcher ]; then
+    sed -i '/^\[shell\]$/a font_family = "sans-serif"' "$config_home/noctalia/config.toml"
+    mkdir -p "$run/data/applications"
+    # User-local Hidden entries suppress system applications while retaining
+    # the desktop's Vulkan drivers, icons and other shared resources.
+    for shared in /usr/local/share /usr/share /run/current-system/sw/share; do
+      [ -d "$shared/applications" ] || continue
+      while IFS= read -r -d '' app; do
+        printf '[Desktop Entry]\nType=Application\nHidden=true\n' >"$run/data/applications/${app##*/}"
+      done < <(find -L "$shared/applications" -type f -name '*.desktop' -print0)
+    done
+    while IFS=$'\t' read -r id name localized description icon categories; do
+      printf '[Desktop Entry]\nType=Application\nName=%s\nName[zh_CN]=%s\nComment=%s\nIcon=%s\nCategories=%s\nExec=true\n' \
+        "$name" "$localized" "$description" "$icon" "$categories" >"$run/data/applications/$id.desktop"
+    done <"$root/tests/fixtures/launcher/applications.tsv"
+  else
+    sed -i '/^\[shell\]$/a font_family = "Noto Sans,Noto Sans CJK SC"' "$config_home/noctalia/config.toml"
+  fi
+fi
+if [ -n "${AILUNIA_PANEL_TRANSPARENCY:-}" ]; then
+  case "$AILUNIA_PANEL_TRANSPARENCY" in solid|soft|glass) ;; *) echo "invalid panel transparency" >&2; exit 2;; esac
+  printf '\n[shell.panel]\ntransparency_mode = "%s"\n' "$AILUNIA_PANEL_TRANSPARENCY" >> "$config_home/noctalia/config.toml"
+fi
 if [ -n "${AILUNIA_BAR_END:-}" ]; then
   bar_center='[]'
   bar_end=$AILUNIA_BAR_END
@@ -193,7 +249,7 @@ EOF
 fi
 
 WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=gles2 WLR_LIBINPUT_NO_DEVICES=1 LIBSEAT_BACKEND=noop \
-  umbriel -c "$run/umbriel.toml" >"$run/umbriel.log" 2>&1 &
+  umbriel -c "$run/umbriel.toml" {run_lock}<&- >"$run/umbriel.log" 2>&1 &
 umbriel_pid=$!
 export AILUNIA_TEST_COMPOSITOR_PID=$umbriel_pid
 cleanup() {
@@ -233,7 +289,7 @@ XDG_CONFIG_HOME="$config_home" XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$run
   WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" \
   NOCTALIA_RENDERER="${AILUNIA_RENDERER:-zui}" \
   AILUNIA_MASK_WALLPAPER="${AILUNIA_MASK_WALLPAPER:-$root/noctalia/assets/noctalia-wallpaper.png}" \
-  setsid dbus-run-session -- "$bin" \
+  setsid dbus-run-session -- "$bin" {run_lock}<&- \
   >"$run/noctalia.log" 2>&1 &
 app_pid=$!
 
@@ -251,7 +307,11 @@ send_msg() {
 }
 
 ipc() {
-  send_msg "$@" >>"$run/ipc.log" 2>&1 || true
+  if ! send_msg "$@" >>"$run/ipc.log" 2>&1; then
+    echo "Ailunia IPC request failed: $*" >&2
+    tail -5 "$run/ipc.log" >&2
+    return 1
+  fi
 }
 
 grab() {
@@ -281,6 +341,10 @@ case "${AILUNIA_SURFACE:-}" in
   control-center-audio)
     ipc panel-open control-center audio
     sleep 1
+    ;;
+  control-center-calendar)
+    ipc panel-open control-center calendar
+    sleep 2
     ;;
   settings)
     ipc settings-open
@@ -337,6 +401,7 @@ case "${AILUNIA_SURFACE:-}" in
     ;;
   screen-recorder-overlay)
     sleep 3
+    grab "$run/pre-record.png"
     ipc plugin noctalia/screen_recorder:service all start region
     sleep 3
     ;;
@@ -368,6 +433,9 @@ if [ "${AILUNIA_LOCK:-0}" = 1 ]; then
   done
 else
   grab "$run/shot.png"
+fi
+if [ "${AILUNIA_SURFACE:-}" = screen-recorder-overlay ]; then
+  python3 "$root/tools/check-recorder-frame.py" "$run/pre-record.png" "$run/shot.png" "${AILUNIA_SCALE:-1}"
 fi
 
 sleep "$seconds"

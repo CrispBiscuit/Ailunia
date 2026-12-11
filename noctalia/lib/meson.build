@@ -235,6 +235,11 @@ _noctalia_ui_inc = include_directories('.')
 if get_option('zui')
   _noctalia_ui_inc = include_directories('.', '..')
   _noctalia_ui_cpp_args += ['-DNOCTALIA_HAVE_ZUI=1']
+  _noctalia_lz4 = dependency('liblz4', required: false)
+  if _noctalia_lz4.found()
+    _noctalia_ui_system_dependencies += [_noctalia_lz4]
+    _noctalia_ui_cpp_args += ['-DAILUNIA_HAVE_LZ4=1']
+  endif
 endif
 
 noctalia_ui_lib = static_library('noctalia-ui',

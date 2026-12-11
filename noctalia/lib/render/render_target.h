@@ -132,7 +132,7 @@ public:
       m_beforePresent(bufferWidth, bufferHeight);
     }
   }
-  // Runs when the backend skips or fails a present after beforePresent(), so owners can clear pending surface state.
+  // Runs when no buffer was presented after beforePresent(). Restore state for the still-attached buffer here.
   void setPresentFailed(std::function<void()> callback) { m_presentFailed = std::move(callback); }
   void presentFailed() const {
     if (m_presentFailed) {

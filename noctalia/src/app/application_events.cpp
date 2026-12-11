@@ -80,7 +80,9 @@ void Application::recoverGraphicsAfterReset() {
     m_asyncTextureCache.abandonGpuResources();
     m_renderContext.prepareForGraphicsReset();
 
-    m_glShared.recreateRootContext();
+    if (m_glShared.display() != EGL_NO_DISPLAY) {
+      m_glShared.recreateRootContext();
+    }
     m_renderContext.restoreAfterGraphicsReset(m_glShared);
     m_backdrop.restoreAfterGraphicsReset();
 

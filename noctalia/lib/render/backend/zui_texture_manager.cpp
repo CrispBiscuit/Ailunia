@@ -8,6 +8,9 @@
 #include <cstring>
 #include <format>
 #include <utility>
+#ifdef AILUNIA_HAVE_LZ4
+#include <lz4.h>
+#endif
 
 namespace {
 
@@ -30,6 +33,66 @@ namespace {
 } // namespace
 
 ZuiTextureManager::ZuiTextureManager() = default;
+
+std::vector<std::uint8_t> ZuiTextureManager::packOpaque(std::span<const std::uint8_t> rgba) {
+#ifdef AILUNIA_HAVE_LZ4
+  // The decoder still has the original pixels. Use them as-is if packing
+  // would save less than half the space, or for small icons.
+  if (rgba.size() >= (1U << 20) && rgba.size() <= LZ4_MAX_INPUT_SIZE) {
+    std::vector<std::uint8_t> packed(rgba.size() / 2);
+    const int used = LZ4_compress_default(reinterpret_cast<const char*>(rgba.data()),
+        reinterpret_cast<char*>(packed.data()), static_cast<int>(rgba.size()), static_cast<int>(packed.size()));
+    if (used > 0) {
+      packed.resize(used);
+      return packed;
+    }
+  }
+#else
+  (void)rgba;
+#endif
+  return {};
+}
+
+const std::uint8_t* ZuiPicture::rgba(std::vector<std::uint8_t>& scratch) const {
+  if (!packedBytes) return pixels;
+#ifdef AILUNIA_HAVE_LZ4
+  const auto bytes = static_cast<std::uint64_t>(width) * height * 4U;
+  if (!pixels || width <= 0 || height <= 0 || bytes > LZ4_MAX_INPUT_SIZE || packedBytes > LZ4_MAX_INPUT_SIZE) {
+    return nullptr;
+  }
+  scratch.resize(bytes);
+  const auto size = static_cast<int>(bytes);
+  if (LZ4_decompress_safe(reinterpret_cast<const char*>(pixels), reinterpret_cast<char*>(scratch.data()),
+                          static_cast<int>(packedBytes), size) == size) {
+    return scratch.data();
+  }
+#else
+  (void)scratch;
+#endif
+  return nullptr;
+}
+
+TextureHandle ZuiTextureManager::loadPackedOpaque(std::span<const std::uint8_t> packed, int width, int height) {
+  const std::scoped_lock lock(m_mutex);
+  if (packed.empty() || width <= 0 || height <= 0) return {};
+  Record record;
+  record.width = width;
+  record.height = height;
+  record.data.assign(packed.begin(), packed.end());
+  record.packed = true;
+  return addRecord(std::move(record));
+}
+
+bool ZuiTextureManager::expand(Record& record) {
+  if (!record.packed) return true;
+  ZuiPicture picture{.key = {}, .pixels = record.data.data(), .width = record.width, .height = record.height,
+                     .packedBytes = record.data.size()};
+  std::vector<std::uint8_t> rgba;
+  if (!picture.rgba(rgba)) return false;
+  record.data = std::move(rgba);
+  record.packed = false;
+  return true;
+}
 
 ZuiTextureManager::~ZuiTextureManager() { cleanup(); }
 
@@ -270,6 +333,7 @@ bool ZuiTextureManager::updateSubImage(
   if (format != TextureDataFormat::Alpha && format != record->format) {
     return false;
   }
+  if (!expand(*record)) return false;
 
   for (int row = 0; row < height; ++row) {
     std::uint8_t* dst = record->data.data()
@@ -355,11 +419,13 @@ std::optional<ZuiPicture> ZuiTextureManager::picture(TextureId id, const Color& 
         .pixels = record->data.data(),
         .width = record->width,
         .height = record->height,
+        .packedBytes = record->packed ? record->data.size() : 0,
     };
   }
 
   auto it = record->tinted.find(tintKey);
   if (it == record->tinted.end()) {
+    if (!expand(*record)) return std::nullopt;
     it = record->tinted.emplace(tintKey, buildTinted(*record, tint)).first;
   }
 

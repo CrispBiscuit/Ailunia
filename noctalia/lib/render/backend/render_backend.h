@@ -186,5 +186,6 @@ private:
   std::vector<std::pair<std::type_index, std::unique_ptr<RenderExtension>>> m_extensions;
 };
 
+[[nodiscard]] bool defaultRenderBackendUsesZui();
 [[nodiscard]] std::unique_ptr<RenderBackend> createDefaultRenderBackend();
 [[nodiscard]] std::unique_ptr<TextureManager> createDefaultTextureManager();

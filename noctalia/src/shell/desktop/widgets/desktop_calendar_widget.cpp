@@ -260,6 +260,7 @@ void DesktopCalendarWidget::doLayout(Renderer& renderer) {
     m_eventsScroll->setViewportPaddingV(Style::spaceXs * scale);
   }
 
+  m_showLunarDates = calendar_view::showLunarDates(m_config);
   rebuildCalendar();
   if (m_showEvents) {
     rebuildEventList();
@@ -272,7 +273,7 @@ void DesktopCalendarWidget::doLayout(Renderer& renderer) {
 void DesktopCalendarWidget::doUpdate(Renderer& /*renderer*/) {
   const calendar_view::State state = calendar_view::stateForOffset(m_monthOffset);
   const int todayKey = calendar_view::dateKey(state.current);
-  if (todayKey != m_lastTodayKey) {
+  if (todayKey != m_lastTodayKey || m_showLunarDates != calendar_view::showLunarDates(m_config)) {
     m_lastTodayKey = todayKey;
     m_dirty = true;
   }
@@ -338,6 +339,7 @@ void DesktopCalendarWidget::rebuildCalendar() {
       .selected = {.year = m_selectedYear, .month = m_selectedMonth, .day = m_selectedDay},
       .monthOffset = m_monthOffset,
       .showWeekNumbers = m_showWeekNumbers,
+      .showLunarDates = m_showLunarDates,
       .scale = scale,
       .layout =
           {
@@ -380,6 +382,7 @@ void DesktopCalendarWidget::rebuildEventList() {
       .selected = {.year = m_selectedYear, .month = m_selectedMonth, .day = m_selectedDay},
       .scale = contentScale(),
       .showEventsLocation = m_showEventsLocation,
+      .showLunarDates = m_showLunarDates,
       .dateFormat = calendarConfig.eventDateFormat,
       .timeFormat = calendarConfig.eventTimeFormat,
       .fontFamily = m_fontFamily,

@@ -11,13 +11,13 @@ if [ "${1:-}" = "--update" ]; then
 fi
 
 bin=${NOCTALIA_BIN:-$root/noctalia/build-rel/ailunia}
-if [ ! -x "$bin" ]; then
+if [ -z "${NOCTALIA_BIN:-}" ] && [ ! -x "$bin" ]; then
   bin=$root/noctalia/build-rel/noctalia
 fi
-if [ ! -x "$bin" ]; then
+if [ -z "${NOCTALIA_BIN:-}" ] && [ ! -x "$bin" ]; then
   bin=$root/noctalia/build/ailunia
 fi
-if [ ! -x "$bin" ]; then
+if [ -z "${NOCTALIA_BIN:-}" ] && [ ! -x "$bin" ]; then
   bin=$root/noctalia/build/noctalia
 fi
 if [ ! -x "$bin" ]; then
@@ -26,7 +26,8 @@ if [ ! -x "$bin" ]; then
 fi
 
 mkdir -p "$base" /tmp/opencode
-lock_wallpaper=/tmp/opencode/ailunia-lock-wallpaper.png
+lock_wallpaper=$(mktemp "$base/lock-wallpaper-XXXXXX.png")
+trap 'rm -f -- "$lock_wallpaper"' EXIT
 # Always refresh: a stale cached copy silently kept the pre-rebrand wallpaper in
 # the lockscreen baselines (the panel matched, the blurred background did not).
 cp "$root/noctalia/assets/noctalia-wallpaper.png" "$lock_wallpaper"
@@ -71,7 +72,28 @@ check() {
     env_args+=("AILUNIA_SCREEN_CORNERS=true")
   fi
 
-  env "${env_args[@]}" "$root/tools/zui-app-check.sh" >"$log" 2>&1 || {
+  local -a capture=("$root/tools/zui-app-check.sh")
+  case "$name" in
+    launcher|control-center|clipboard|plugin-layer|plugin-desktop-widget)
+      env_args+=("AILUNIA_GOLDEN_FIXTURE=1" "LC_ALL=zh_CN.UTF-8" "LANGUAGE=zh_CN")
+      ;;
+  esac
+  case "$name" in
+    control-center|clipboard|plugin-layer|plugin-desktop-widget)
+      if [ "$(fc-match -f '%{family[0]}' 'Noto Sans')" != 'Noto Sans' ]; then
+        echo "golden: $name needs Noto Sans (Arch package: noto-fonts)" >&2
+        exit 1
+      fi
+      if [ "$(fc-match -f '%{family[0]}' 'Noto Sans CJK SC')" != 'Noto Sans CJK SC' ]; then
+        echo "golden: $name needs Noto Sans CJK SC (Arch package: noto-fonts-cjk)" >&2
+        exit 1
+      fi
+      ;;
+  esac
+  if [ "$name" = control-center ]; then
+    capture=(python3 "$root/tests/fixtures/control-center/private-services.py" "${capture[@]}")
+  fi
+  env "${env_args[@]}" "${capture[@]}" >"$log" 2>&1 || {
     echo "golden: $name zui-app-check failed" >&2
     tail -30 "$log" >&2
     exit 1

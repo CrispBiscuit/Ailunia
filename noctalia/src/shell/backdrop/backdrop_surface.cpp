@@ -20,10 +20,7 @@ bool BackdropSurface::createWlSurface() {
   }
   m_wallpaperRenderer.bind(*m_shared, m_surface);
   if (auto* target = m_wallpaperRenderer.renderTarget(); target != nullptr) {
-    target->setBeforePresent([this](std::uint32_t bufferWidth, std::uint32_t bufferHeight) {
-      applyViewportSource(bufferWidth, bufferHeight);
-    });
-    target->setPresentFailed([this] { clearViewportSource(); });
+    bindViewportSource(*target);
   }
   return true;
 }

@@ -4,6 +4,7 @@
 #include "render/render_target.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -146,9 +147,12 @@ bool ZuiSurfaceTarget::ensureUploaded(const ZuiPicture& picture) {
   if (ailunia_zui_picture_present(m_handle, picture.key.c_str()) == 1) {
     return true;
   }
+  std::vector<std::uint8_t> scratch;
+  const auto* rgba = picture.rgba(scratch);
+  if (!rgba) return false;
   const int status = ailunia_zui_picture(
       m_handle, picture.key.c_str(), static_cast<std::uint32_t>(picture.width),
-      static_cast<std::uint32_t>(picture.height), picture.pixels
+      static_cast<std::uint32_t>(picture.height), rgba
   );
   if (status != AILUNIA_ZUI_OK) {
     kLog.warn("zui: picture upload failed for {} (status {})", picture.key, status);
@@ -249,6 +253,7 @@ void ZuiRenderBackend::endFrame(RenderTarget& target) {
   // callback never arrives and the surface's frame loop stalls for good (the
   // lock-screen cover transition is one such case). Flush the callback state.
   if (!presented && m_target->wlSurface() != nullptr) {
+    target.presentFailed();
     wl_surface_commit(m_target->wlSurface());
   }
 
@@ -430,7 +435,7 @@ void ZuiRenderBackend::closeScissor() {
 
 void ZuiRenderBackend::setScissor(RenderScissor scissor) {
   closeScissor();
-  if (m_target == nullptr || scissor.width <= 0 || scissor.height <= 0) {
+  if (m_target == nullptr) {
     return;
   }
 
@@ -441,17 +446,14 @@ void ZuiRenderBackend::setScissor(RenderScissor scissor) {
       ? static_cast<float>(currentLayer()->height)
       : static_cast<float>(m_target->height());
   const float left = static_cast<float>(scissor.x) / scale;
-  const float right = static_cast<float>(scissor.x + scissor.width) / scale;
-  const float top = (bufferHeight - static_cast<float>(scissor.y + scissor.height)) / scale;
+  const float right = (static_cast<float>(scissor.x) + static_cast<float>(scissor.width)) / scale;
+  const float top = (bufferHeight - static_cast<float>(scissor.y) - static_cast<float>(scissor.height)) / scale;
   const float bottom = (bufferHeight - static_cast<float>(scissor.y)) / scale;
 
-  const float x0 = std::max(0.0F, left);
-  const float y0 = std::max(0.0F, top);
-  const float x1 = std::min(logicalWidth(), right);
-  const float y1 = std::min(logicalHeight(), bottom);
-  if (x1 <= x0 || y1 <= y0) {
-    return;
-  }
+  const float x0 = std::clamp(left, 0.0F, logicalWidth());
+  const float y0 = std::clamp(top, 0.0F, logicalHeight());
+  const float x1 = std::clamp(right, x0, logicalWidth());
+  const float y1 = std::clamp(bottom, y0, logicalHeight());
   if (x0 <= 0.0F && y0 <= 0.0F && x1 >= logicalWidth() && y1 >= logicalHeight()) {
     return;
   }
@@ -733,34 +735,29 @@ bool ZuiRenderBackend::glyphAtlasReady() const {
 
 std::optional<GlyphAtlasSpot>
 ZuiRenderBackend::uploadGlyphBitmap(int width, int height, const std::uint8_t* rgba, int row) {
-  if (m_target == nullptr || width <= 0 || height <= 0 || rgba == nullptr || row < width * 4) {
+  constexpr int kPageSide = 1024;
+  if (m_target == nullptr || width <= 0 || height <= 0 || width > kPageSide || height > kPageSide
+      || rgba == nullptr || row < width * 4) {
     return std::nullopt;
   }
 
-  constexpr int kPageSide = 1024;
   GlyphPage* page = nullptr;
   for (auto& candidate : m_glyphPages) {
-    if (candidate.x + width + 1 <= kPageSide && candidate.y + candidate.row + height + 1 <= kPageSide) {
+    if (candidate.x + width <= kPageSide && candidate.y + height <= kPageSide) {
+      page = &candidate;
+      break;
+    }
+    const int nextRow = candidate.y + candidate.row + 1;
+    if (nextRow + height <= kPageSide) {
+      candidate.x = 0;
+      candidate.y = nextRow;
+      candidate.row = 0;
       page = &candidate;
       break;
     }
   }
 
   if (page == nullptr) {
-    std::uint32_t id = 0;
-    if (ailunia_zui_glyph_page(m_target->handle(), 0, &id) != AILUNIA_ZUI_OK) {
-      return std::nullopt;
-    }
-    m_glyphPages.push_back(GlyphPage{.id = id});
-    page = &m_glyphPages.back();
-  }
-
-  if (page->x + width + 1 > kPageSide) {
-    page->x = 0;
-    page->y += page->row + 1;
-    page->row = 0;
-  }
-  if (page->y + page->row + height + 1 > kPageSide) {
     std::uint32_t id = 0;
     if (ailunia_zui_glyph_page(m_target->handle(), 0, &id) != AILUNIA_ZUI_OK) {
       return std::nullopt;
@@ -803,10 +800,12 @@ void ZuiRenderBackend::drawGlyphAtlas(
     return;
   }
 
-  static_assert(sizeof(ailunia_zui_quad) == sizeof(GlyphAtlasQuad));
-  const auto offset = m_quads.size();
-  const auto* raw = reinterpret_cast<const ailunia_zui_quad*>(quads);
-  m_quads.insert(m_quads.end(), raw, raw + count);
+  auto* layer = currentLayer();
+  auto& destination = layer != nullptr ? layer->quads : m_quads;
+  const auto offset = destination.size();
+  for (std::size_t i = 0; i < count; ++i) {
+    destination.push_back(std::bit_cast<ailunia_zui_quad>(quads[i]));
+  }
 
   pushTransform(transform);
   ailunia_zui_command command{};

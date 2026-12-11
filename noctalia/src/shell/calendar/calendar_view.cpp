@@ -1,6 +1,8 @@
 #include "shell/calendar/calendar_view.h"
 
 #include "calendar/calendar_types.h"
+#include "calendar/lunar_calendar.h"
+#include "config/config_service.h"
 #include "compositors/compositor_platform.h"
 #include "core/deferred_call.h"
 #include "core/ui_phase.h"
@@ -29,12 +31,19 @@
 #include <cstddef>
 #include <ctime>
 #include <format>
+#include <linux/input-event-codes.h>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace {
+
+  lunar_calendar::Annotation lunarAnnotation(calendar_view::Date date) {
+    const auto civil = std::chrono::year{date.year} / std::chrono::month{static_cast<unsigned>(date.month + 1)}
+        / std::chrono::day{static_cast<unsigned>(date.day)};
+    return lunar_calendar::describe(civil, i18n::Service::instance().language() == "zh-Hant");
+  }
 
   int daysInMonth(int year, int month) {
     const auto last =
@@ -138,6 +147,13 @@ namespace calendar_view {
     state.displayWeekday = static_cast<int>(std::chrono::weekday(std::chrono::sys_days{displayDate}).c_encoding());
     state.isCurrentMonth = state.displayYear == state.current.year && state.displayMonth == state.current.month;
     return state;
+  }
+
+  bool showLunarDates(const ConfigService* config) {
+    if (config && config->config().calendar.showLunarDates.has_value()) {
+      return *config->config().calendar.showLunarDates;
+    }
+    return i18n::Service::instance().language().starts_with("zh");
   }
 
   int dateKey(Date date) noexcept { return date.year * 10000 + (date.month + 1) * 100 + date.day; }
@@ -293,21 +309,34 @@ namespace calendar_view {
       tile->setDirection(FlexDirection::Vertical);
       tile->setAlign(FlexAlign::Center);
       tile->setJustify(FlexJustify::Center);
-      tile->setGap(layout.dotGap);
 
+      const auto lunar = options.showLunarDates ? lunarAnnotation(date) : lunar_calendar::Annotation{};
+      const bool annotated = !lunar.caption.empty();
+      const float columnWidth = (dayGridWidth - 6 * layout.gap) / 7;
+      const float captionFont = Style::fontSizeMini * options.scale;
+      tile->setGap(annotated ? 0.0F : layout.dotGap);
+      // Fit the caption and the existing event dots within the same six-row grid.
+      const float dayHeight = annotated
+          ? std::min(layout.dayButtonSize, layout.dayCellHeight - std::ceil(captionFont * 1.4F) - layout.dotDiameter)
+          : layout.dayButtonSize;
       auto button = ui::button({
           .text = std::to_string(date.day),
-          .fontSize = Style::fontSizeBody * options.scale,
+          .fontSize = annotated ? std::min(Style::fontSizeBody * options.scale, dayHeight * 0.8F)
+                                : Style::fontSizeBody * options.scale,
           .contentAlign = ButtonContentAlign::Center,
           .variant = ButtonVariant::Ghost,
           .minWidth = layout.dayButtonSize,
-          .minHeight = layout.dayButtonSize,
+          .minHeight = dayHeight,
           .padding = 0.0F,
           .styleRadius = Style::radiusMd,
           .styleRadiusScale = options.scale,
           .width = layout.dayButtonSize,
-          .height = layout.dayButtonSize,
+          .height = dayHeight,
       });
+      if (annotated) {
+        button->setControlHeight(dayHeight);
+        button->setTooltip(lunar.detail);
+      }
       if (button->label() != nullptr) {
         button->label()->setFontFamily(options.fontFamily);
       }
@@ -339,6 +368,24 @@ namespace calendar_view {
         button->setOnRightClick([callback = options.onDateRightClicked, date] { callback(date); });
       }
       tile->addChild(std::move(button));
+
+      if (annotated) {
+        auto caption = ui::label({
+            .text = lunar.caption, .fontSize = captionFont, .fontFamily = options.fontFamily,
+            .color = colorSpecFromRole(lunar.special ? ColorRole::Primary : ColorRole::OnSurfaceVariant,
+                                       inMonth ? 1.0F : 0.65F),
+            .maxWidth = std::max(1.0F, columnWidth), .maxLines = 1, .textAlign = TextAlign::Center,
+        });
+        caption->setTooltip(lunar.detail);
+        caption->setHitTestVisible(true);
+        caption->setCursorShape(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER);
+        caption->setAcceptedButtons(InputArea::buttonMask({BTN_LEFT, BTN_RIGHT}));
+        caption->setOnClick([selectDate, rightClick = options.onDateRightClicked, date](const InputArea::PointerData& p) {
+          if (p.button == BTN_LEFT) selectDate();
+          if (p.button == BTN_RIGHT && rightClick) rightClick(date);
+        });
+        tile->addChild(std::move(caption));
+      }
 
       auto dots = ui::row({
           .align = FlexAlign::Center,
@@ -532,6 +579,15 @@ namespace calendar_view {
     const float rowGap = Style::spaceSm * options.scale;
     const float textMaxWidth =
         std::max(40.0F, options.scroll.contentViewportWidth(options.reserveScrollbarGutter) - dotWidth - rowGap);
+    if (options.showLunarDates) {
+      const auto lunar = lunarAnnotation(options.selected);
+      if (!lunar.detail.empty()) {
+        content->addChild(ui::label({
+            .text = lunar.detail, .fontSize = Style::fontSizeCaption * options.scale, .fontFamily = options.fontFamily,
+            .color = colorSpecFromRole(ColorRole::Secondary), .maxWidth = textMaxWidth,
+        }));
+      }
+    }
     const float linkGlyphSize = Style::fontSizeCaption * options.scale;
     const float linkGlyphGap = Style::spaceXs * options.scale;
     const int selectedKey = dateKey(options.selected);

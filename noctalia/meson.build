@@ -119,7 +119,6 @@ sndfile_dep = dependency('sndfile', required: true)
 # M0 only proves the ABI boundary and the build plumbing; the RenderBackend
 # replacement starts at M1. Disable with -Dzui=false to build stock noctalia.
 zui_deps = []
-zui_link = []
 if get_option('zui')
   zig = find_program('zig', required: true)
   _ailunia_root = join_paths(meson.project_source_root(), '..')
@@ -135,8 +134,8 @@ if get_option('zui')
     output: 'ailunia_zui.h',
     copy: true,
   )
-  zui_link = [zui_static]
   zui_deps = [declare_dependency(
+    link_with: zui_static,
     compile_args: ['-DNOCTALIA_HAVE_ZUI=1'],
     dependencies: [
       cc.find_library('freetype', required: true),
@@ -940,6 +939,7 @@ _noctalia_sources = files(
   'src/system/weather_service.cpp',
   'src/time/time_service.cpp',
   'src/time/time_format.cpp',
+  'src/calendar/lunar_calendar.cpp',
   'src/shell/calendar/calendar_view.cpp',
   'src/scripting/ui/pixel_stream_view.cpp',
   'src/scripting/ui/ui_tree_reconciler.cpp',
@@ -1132,7 +1132,6 @@ noctalia_exe = executable('ailunia',
   dependencies: _noctalia_dependencies + [noctalia_ui_codecs_dep],
   include_directories: _noctalia_inc,
   cpp_args: _noctalia_cpp_args,
-  link_with: zui_link,
   objects: [
     noctalia_core_lib.extract_all_objects(recursive: false),
     noctalia_ui_lib.extract_all_objects(recursive: false),
@@ -1280,6 +1279,17 @@ if build_tests
 
   if get_option('zui')
     _ui_test_names += ['zui_texture_keys']
+    zui_commands_test = executable('zui_commands_test',
+      'tests/zui_commands_test.cpp',
+      dependencies: _ui_test_dep,
+      override_options: ['b_ndebug=false'],
+      link_args: ['-Wl,--wrap=wl_proxy_get_display,--wrap=ailunia_zui_create,--wrap=ailunia_zui_destroy',
+                  '-Wl,--wrap=wl_proxy_get_version,--wrap=wl_proxy_marshal_flags',
+                  '-Wl,--wrap=wl_proxy_add_listener,--wrap=wl_proxy_destroy',
+                  '-Wl,--wrap=ailunia_zui_submit,--wrap=ailunia_zui_now_ns',
+                  '-Wl,--wrap=ailunia_zui_glyph_page,--wrap=ailunia_zui_glyph_update'],
+    )
+    test('zui_commands', zui_commands_test)
   endif
 
   _cpp_test_names = [
@@ -1304,6 +1314,7 @@ if build_tests
     'calendar_reminder_monitor',
     'calendar_reminders',
     'calendar_view_passed_event',
+    'lunar_calendar',
     'capsule_group_lane_override',
     'capsule_group_reconcile',
     'capsule_group_style_persist',
@@ -1469,6 +1480,8 @@ if build_tests
         test_args = [meson.project_source_root() / 'assets' / 'translations']
       elif test_name == 'settings_search'
         test_args = [meson.project_source_root() / 'assets']
+      elif test_name == 'zui_texture_keys' and _noctalia_lz4.found()
+        test_args = ['--require-packed']
       endif
       test(test_name, test_exe, args: test_args)
       if test_name == 'plugin_recommendations' and git_program.found()

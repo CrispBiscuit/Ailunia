@@ -366,7 +366,7 @@ pub export fn ailunia_zui_create(
         atlas,
         .{ .display = display, .window = window },
         toSize(size),
-        .{ .present = .mailbox, .images = 0, .spare = true },
+        .{ .present = .fifo, .images = 0, .spare = false },
     ) catch |err| {
         releaseAtlas(display);
         setStatus(out_status, statusFromError(err));

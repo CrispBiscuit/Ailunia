@@ -80,5 +80,6 @@ private:
   bool m_showEventsCard = true;
   bool m_showWeekNumbers = false;
   bool m_showEventsLocation = false;
+  bool m_showLunarDates = false;
   Timer m_eventFadeTimer;
 };

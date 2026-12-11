@@ -81,12 +81,15 @@ awk '/^Rss:/{r=$2}/^Pss:/{p=$2}/^Pss_File:/{f=$2}/^Pss_Anon:/{a=$2}
 
 ## golden image 回归
 
-第一道静态 bar 检查：
+单项与全量检查：
 
 ```sh
-./tools/golden-check.sh            # 与 tests/golden/bar.png 比对
+AILUNIA_GOLDEN_ONLY=bar ./tools/golden-check.sh
+./tools/golden-check.sh            # 运行 20 项
 AILUNIA_GOLDEN_ONLY=lockscreen ./tools/golden-check.sh --update   # 仅更新锁屏
 ```
+
+五个中文界面用例需要 `zh_CN.UTF-8` locale。启动器使用系统的 `sans-serif`，其余四项使用 Noto Sans 和 Noto Sans CJK SC。Arch / CachyOS 对应字体包为 `noto-fonts` 和 `noto-fonts-cjk`。控制中心首页另需 `python-dbusmock`，它在独立的系统 D-Bus 上提供 Wi-Fi、蓝牙和电源配置。启动器从临时 XDG 目录读取历史全屏图中可见的九个应用，并按桌面主题解析图标。虚拟机缺少原应用图标时会显示通用图标。[历史全屏图](assets/m3-launcher.png) · [测试应用清单](../tests/fixtures/launcher/applications.tsv)
 
 完整流程：
 

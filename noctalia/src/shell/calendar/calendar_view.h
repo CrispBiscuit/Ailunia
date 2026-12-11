@@ -7,6 +7,7 @@
 #include <vector>
 
 class CompositorPlatform;
+class ConfigService;
 class Flex;
 class InputArea;
 class Label;
@@ -54,6 +55,7 @@ namespace calendar_view {
     Date selected;
     int monthOffset = 0;
     bool showWeekNumbers = false;
+    bool showLunarDates = false;
     float scale = 1.0F;
     MonthLayout layout;
     std::string fontFamily;
@@ -78,6 +80,7 @@ namespace calendar_view {
     Date selected;
     float scale = 1.0F;
     bool showEventsLocation = false;
+    bool showLunarDates = false;
     std::string_view dateFormat;
     std::string_view timeFormat;
     std::string fontFamily;
@@ -89,6 +92,7 @@ namespace calendar_view {
     std::function<void()> requestRedraw;
   };
 
+  bool showLunarDates(const ConfigService* config);
   State stateForOffset(int monthOffset);
   int dateKey(Date date) noexcept;
 
