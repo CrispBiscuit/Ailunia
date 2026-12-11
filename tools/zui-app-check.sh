@@ -153,6 +153,26 @@ start = ["launcher", "wallpaper"]
 center = __BAR_CENTER__
 end = __BAR_END__
 EOF
+if [ "${AILUNIA_GOLDEN_FIXTURE:-0}" = 1 ]; then
+  if [ "${AILUNIA_SURFACE:-}" = launcher ]; then
+    sed -i '/^\[shell\]$/a font_family = "sans-serif"' "$config_home/noctalia/config.toml"
+    mkdir -p "$run/data/applications"
+    # User-local Hidden entries suppress system applications while retaining
+    # the desktop's Vulkan drivers, icons and other shared resources.
+    for shared in /usr/local/share /usr/share /run/current-system/sw/share; do
+      [ -d "$shared/applications" ] || continue
+      while IFS= read -r -d '' app; do
+        printf '[Desktop Entry]\nType=Application\nHidden=true\n' >"$run/data/applications/${app##*/}"
+      done < <(find -L "$shared/applications" -type f -name '*.desktop' -print0)
+    done
+    while IFS=$'\t' read -r id name localized description icon categories; do
+      printf '[Desktop Entry]\nType=Application\nName=%s\nName[zh_CN]=%s\nComment=%s\nIcon=%s\nCategories=%s\nExec=true\n' \
+        "$name" "$localized" "$description" "$icon" "$categories" >"$run/data/applications/$id.desktop"
+    done <"$root/tests/fixtures/launcher/applications.tsv"
+  else
+    sed -i '/^\[shell\]$/a font_family = "Noto Sans,Noto Sans CJK SC"' "$config_home/noctalia/config.toml"
+  fi
+fi
 if [ -n "${AILUNIA_PANEL_TRANSPARENCY:-}" ]; then
   case "$AILUNIA_PANEL_TRANSPARENCY" in solid|soft|glass) ;; *) echo "invalid panel transparency" >&2; exit 2;; esac
   printf '\n[shell.panel]\ntransparency_mode = "%s"\n' "$AILUNIA_PANEL_TRANSPARENCY" >> "$config_home/noctalia/config.toml"

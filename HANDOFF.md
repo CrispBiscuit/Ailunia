@@ -1,4 +1,4 @@
-# Ailunia 续接 · 2026-12-11
+# Ailunia 续接 · 2026-12-12
 
 当前分支 `followup/umbriel-validation`，基于 `master@d731782`。原交接来自 `master@59e668a`。PR #1 的锁屏原图、校验器和跨管理器纹理键修复已合并。目标机锁屏 changed 0.00%、mean 0.002%。[PR #1](https://github.com/lovesion/Ailunia/pull/1) · [维护者原图](https://github.com/lovesion/Ailunia/pull/1#issuecomment-7622628848)
 
@@ -18,8 +18,10 @@
 
 录屏插件四边遮罩的原版与修正截图保存在 `evidence/20261211T153435Z-recorder`。本地补丁为 `recorder-flex.patch`，只替换了 Ailunia 的录屏参考图。用未修改的官方插件 1.6.1 测试时，检查会指出下侧未变暗。补丁未提交到插件仓库。
 
-内存三组运行目录为 `evidence/20261211T153205Z-memory`、`20261211T153621Z-memory-trial` 和 `20261211T153951Z-memory-fifo`。最终 Release 的 SHA-256 为 `33a73546f32133d3c61a8192518b0024be5a86f299692ad634df8e34fc8faee9`。虚拟机的旧版归档为 `tools/payload/before-memory-release.tar`，可复制回 `tools/release.tar` 后执行 Smoke 来回滚程序。同机对照与原机测量口径见[内存实测](docs/16-memory.md)。
+内存三组运行目录为 `evidence/20261211T153205Z-memory`、`153621Z-memory-trial`、`153951Z-memory-fifo`（同日）。旧版归档为 `tools/payload/before-memory-release.tar`，复制回 `tools/release.tar` 后执行 Smoke 可回滚。[内存实测](docs/16-memory.md)
 
 2026-12-12 的图片备份优化在正式版 `bda3824eb3c55da9e1e141dfe0a84c2ca06dbab2076e09157e80f3f68a32c60e` 上复验。客体 `evidence/20261211T160441Z-ship` 存本轮无探针采样、同日原图与全量 golden。带计数器的基线、图集试验、图片备份试验分别在 `155119Z-profile`、`155441Z-tuned`、`160052Z-accept`（同一 UTC 日期前缀）。临时计数器只在隔离编译副本使用。虚拟机要回退到上一轮低内存版，将 `tools/payload/before-anonymous-release.tar` 复制回 `tools/release.tar` 再执行 Smoke。[原始计数](docs/assets/anonymous-memory.csv)
 
-隔离 Release 构建树通过 `scratch/handoff/arch.sh run` 复用，源码放在 Linux 原生文件系统以避免大小写冲突。日历修复后客体运行的主程序 SHA-256 为 `985fb0f8b7666b03e24b5bdcd5f158bd9d365111dbc86f1f15e80d6d0bf0bbe3`。旧版截图脚本在指定目录内直接清理，新版只接受空目录或自身标记的专用目录，拒绝并发占用；可另选空目录恢复运行。
+原生日历已合入 PR 分支。隔离 Release 构建入口为 `scratch/handoff/arch.sh run`。合并包位于 `scratch/handoff/vm-followup/merged-release.tar.gz`，主程序 SHA-256 为 `950288df8f90598a251ed36e7272c15bd928ab8298d03163cb2db387aa7bdde7`。客体从临时目录执行此包，默认程序仍可原样启动。历史截图和插件开关实测见[体验审查](docs/15-ux-audit.md)与[内存实测](docs/16-memory.md)。
+
+同一客体的证据目录统一以 `evidence/20261211T` 开头。全量截图为 `162708Z-allfive`，最终启动器为 `163628Z-launchercheck`，插件启停两轮分别为 `162306Z-fivecheck` 和 `162932Z-lunarcompare`。

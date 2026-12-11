@@ -1,0 +1,9 @@
+kbd-layout-viewer5	Keyboard layout viewer	键盘布局测试器	查看键盘布局	input-keyboard	Qt;KDE;Utility;
+moekoe-music	MoeKoe Music	萌音	MoeKoe Music	moekoe-music	AudioVideo;Audio;
+virt-manager	Virtual Machine Manager	虚拟系统管理器	Virtual machine viewer/manager	virt-manager	System;Emulator;GTK;
+org.pulseaudio.pavucontrol	Volume Control	音量控制	音量控制	org.pulseaudio.pavucontrol	AudioVideo;Audio;Mixer;
+remote-viewer	Remote Viewer	远程查看程序	访问远程桌面	virt-viewer	System;
+btop	btop++	btop++	System Monitor	btop	System;Monitor;
+btrfs-assistant	Btrfs Assistant	Btrfs 助手	File system manager	btrfs-assistant	System;
+cachyos-packageinstaller	CachyOS Package Installer	CachyOS 软件包安装器	安装、卸载和更新应用及软件包	cachyos-packageinstaller	System;
+cachyos-hello	CachyOS Hello	CachyOS Hello	为 CachyOS 新用户提供文档和支持的工具。	cachyos-hello	Utility;
