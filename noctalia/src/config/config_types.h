@@ -1470,6 +1470,7 @@ struct CalendarConfig {
   bool dedupeEvents = false; // collapse an occurrence that appears in more than one calendar, across accounts too
   std::vector<std::string> dedupeIgnorePatterns; // regexes stripped from a title before two events are compared
   std::int32_t refreshMinutes = 15;
+  std::optional<bool> showLunarDates; // Unset follows the shell language (Chinese enables the lunar calendar).
   std::string eventDateFormat = "%A %e %B";
   std::string eventTimeFormat = "%H:%M";
   Reminders reminders;
