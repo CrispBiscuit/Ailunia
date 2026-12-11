@@ -4,7 +4,7 @@
 
 ## 锁屏与测试入口
 
-- [锁屏参考图](tests/golden/lockscreen.png) 恢复自 `111befc`，可见密码框、会话按钮和模糊壁纸。它与交接快照的壁纸 blob 相同。这是历史实拍参考，本轮未捕获新锁屏。
+- [锁屏参考图](tests/golden/lockscreen.png) 取自维护者提交 `e70771f`。此前恢复的 `111befc` 历史截图与当前目标机画面相差 16.59%。维护者用本分支 Release 版重新采图后复测，changed 为 0.00%，mean 为 0.002%。入库 PNG 的 SHA-256 与维护者公布的值一致。[原图与复测记录](https://github.com/lovesion/Ailunia/pull/1#issuecomment-7622628848)
 - 普通锁屏截图必须取得锁定确认，并在最终保存的同一帧上通过尺寸、桌面差异和默认登录面板横边检查。显式冻结的转场继续使用转场基线。[脚本](tools/zui-app-check.sh) · [判定](tools/check-lock-frame.py)
 - 实际参考图通过，原桌面图、模糊桌面、黑屏、不同尺寸图均被拒绝。用固定桌面驱动 `golden-check.sh --update`，即使提供已锁定日志仍在写入前退出。未知 golden/parity 场景、空插件集返回失败。交接中提到的 `dock` 没有对应 parity 用例。
 
@@ -26,4 +26,4 @@ wsl -d Ubuntu-Codex --exec bash /mnt/d/Github/Ailunia/scratch/handoff/arch.sh ru
 
 WSL 的软件 EGL 已初始化着色器，随后因缺少 `/dev/udmabuf` 无法创建 wlroots allocator。内核配置为 `# CONFIG_UDMABUF is not set`，普通用户也无 DRM 渲染节点读写权限。此机没有原作者的插件集或 i915 调试接口。
 
-在具备图形设备的 umbriel 主机上优先运行 `AILUNIA_GOLDEN_ONLY=lockscreen tools/golden-check.sh`，用新截图与历史参考图对照。随后执行全量 golden、`parity-check.sh --gate` 和实际安装插件的 `plugin-check.sh`，再采集交互和 GEM 数据。构建目录之外运行时请显式设置 `NOCTALIA_BIN` 指向本次构建。操作使用私有 headless 会话，原作者的 autostart 保持原配置。
+锁屏单项已有目标机复测记录。后续在具备图形设备的 umbriel 主机上执行全量 golden、`parity-check.sh --gate` 和实际安装插件的 `plugin-check.sh`，再采集交互和 GEM 数据。构建目录之外运行时请显式设置 `NOCTALIA_BIN` 指向本次构建。操作使用私有 headless 会话，原作者的 autostart 保持原配置。
