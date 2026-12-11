@@ -32,6 +32,7 @@ public:
   [[nodiscard]] bool ensure(std::uint32_t bufferWidth, std::uint32_t bufferHeight, float scale);
   [[nodiscard]] bool ensureUploaded(const ZuiPicture& picture);
   [[nodiscard]] ailunia_zui* handle() const noexcept { return m_handle; }
+  [[nodiscard]] wl_surface* wlSurface() const noexcept { return m_wlSurface; }
   [[nodiscard]] std::uint32_t width() const noexcept { return m_width; }
   [[nodiscard]] std::uint32_t height() const noexcept { return m_height; }
   [[nodiscard]] float scale() const noexcept { return m_scale; }
@@ -155,5 +156,6 @@ private:
   std::uint32_t m_nextTag = 1;
   bool m_scissorOpen = false;
   Color m_background = rgba(0.0F, 0.0F, 0.0F, 0.0F);
+  std::uint64_t m_lastTrimNs = 0;
   bool m_submitErrorLogged = false;
 };

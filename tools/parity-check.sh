@@ -13,9 +13,8 @@ fi
 mkdir -p "$base"
 
 lock_wallpaper=/tmp/opencode/ailunia-lock-wallpaper.png
-if [ ! -f "$lock_wallpaper" ]; then
-  cp "$root/noctalia/assets/noctalia-wallpaper.png" "$lock_wallpaper"
-fi
+# Always refresh so parity follows the wallpaper currently in the tree.
+cp "$root/noctalia/assets/noctalia-wallpaper.png" "$lock_wallpaper"
 
 check() {
   local name=$1 crop=$2 surface=${3:-} scale=${4:-}

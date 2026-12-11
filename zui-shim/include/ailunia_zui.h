@@ -107,6 +107,19 @@ typedef struct ailunia_zui_frame {
   uint32_t draws;
 } ailunia_zui_frame;
 
+typedef struct ailunia_zui_memory {
+  uint64_t swapchain;
+  uint64_t canvas;
+  uint64_t pictures;
+  uint64_t glyphs;
+  uint64_t paths;
+  uint64_t layers;
+  uint64_t records;
+  uint64_t staging;
+  uint32_t images;
+  uint32_t chunks;
+} ailunia_zui_memory;
+
 /*
  * One draw command. Fields that are not relevant for the command kind are
  * ignored. Logical pixels, origin top-left, straight (non-premultiplied) RGBA.
@@ -161,6 +174,12 @@ void ailunia_zui_picture_drop(ailunia_zui* self, const char* key);
 
 /* 1 if the picture is present in the canvas atlas, 0 if it is missing. */
 int32_t ailunia_zui_picture_present(ailunia_zui* self, const char* key);
+
+/* Evicts unused picture chunks until the atlas is under `limit_bytes`. */
+void ailunia_zui_picture_trim(ailunia_zui* self, uint64_t limit_bytes);
+
+/* Reports the canvas and shared atlas footprint in bytes. */
+void ailunia_zui_memory_info(ailunia_zui* self, ailunia_zui_memory* out_memory);
 
 /*
  * Builds the frame from `commands`, presents it, and fills out_frame.

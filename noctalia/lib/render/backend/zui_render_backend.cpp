@@ -14,6 +14,8 @@ namespace {
 
   constexpr Logger kLog("zui");
   constexpr Color kWhite = rgba(1.0F, 1.0F, 1.0F, 1.0F);
+  constexpr std::uint64_t kPictureBudget = 192ULL << 20U;
+  constexpr std::uint64_t kTrimIntervalNs = 5'000'000'000ULL;
 
   bool traceLayers() {
     static const bool enabled = std::getenv("NOCTALIA_ZUI_LAYER_TRACE") != nullptr;
@@ -226,6 +228,7 @@ void ZuiRenderBackend::endFrame(RenderTarget& target) {
   target.beforePresent(target.bufferWidth(), target.bufferHeight());
 
   const std::uint64_t now = ailunia_zui_now_ns();
+  bool presented = false;
   for (int attempt = 0; attempt < 4; ++attempt) {
     ailunia_zui_frame frame{};
     const int status = ailunia_zui_submit(
@@ -239,9 +242,31 @@ void ZuiRenderBackend::endFrame(RenderTarget& target) {
       }
       break;
     }
+    presented = presented || frame.drawn != 0;
     if (!frame.more) {
       break;
     }
+  }
+
+  // zui skips the swapchain present when a frame produced no damage, so no
+  // wl_surface commit happens. Surface::render() requests a frame callback
+  // before drawing and every animation tick waits for it; without a commit the
+  // callback never arrives and the surface's frame loop stalls for good (the
+  // lock-screen cover transition is one such case). Flush the callback state.
+  if (!presented && m_target->wlSurface() != nullptr) {
+    wl_surface_commit(m_target->wlSurface());
+  }
+
+  if (now - m_lastTrimNs >= kTrimIntervalNs) {
+    m_lastTrimNs = now;
+    ailunia_zui_memory memory{};
+    ailunia_zui_memory_info(m_target->handle(), &memory);
+    ailunia_zui_picture_trim(m_target->handle(), kPictureBudget);
+    kLog.debug(
+        "atlas: pictures={} MiB glyphs={} MiB paths={} MiB layers={} MiB chunks={}",
+        memory.pictures >> 20U, memory.glyphs >> 20U, memory.paths >> 20U, memory.layers >> 20U,
+        memory.chunks
+    );
   }
 
   m_target = nullptr;
@@ -476,6 +501,23 @@ void ZuiRenderBackend::drawRect(
     return;
   }
 
+  if (style.outerShadow) {
+    ailunia_zui_command shadow{};
+    shadow.kind = AILUNIA_ZUI_COMMAND_SHADOW;
+    shadow.tag = nextTag();
+    shadow.rect = ailunia_zui_rect{insetLeft, insetTop, bodyWidth, bodyHeight};
+    shadow.radii = ailunia_zui_radii{style.radius.tl, style.radius.tr, style.radius.br, style.radius.bl};
+    shadow.fill = toAbiColor(style.fill);
+    shadow.opacity = 1.0F;
+    shadow.clip = ailunia_zui_rect{
+        style.shadowCutoutOffsetX, style.shadowCutoutOffsetY, std::max(0.0F, style.softness), 0.0F,
+    };
+    pushTransform(transform);
+    append(shadow);
+    popGroup();
+    return;
+  }
+
   ailunia_zui_command command{};
   command.kind = AILUNIA_ZUI_COMMAND_BOX;
   command.tag = nextTag();
@@ -486,7 +528,7 @@ void ZuiRenderBackend::drawRect(
 
   if (style.fillMode == FillMode::LinearGradient) {
     command.fill_kind = AILUNIA_ZUI_FILL_LINEAR;
-    command.stop_count = 4;
+    command.stop_count = static_cast<std::uint32_t>(std::min<std::size_t>(4, style.gradientStops.size()));
     command.gradient_angle = style.gradientDirection == GradientDirection::Horizontal ? 0.0F : 90.0F;
     for (std::size_t i = 0; i < style.gradientStops.size(); ++i) {
       command.stop_position[i] = style.gradientStops[i].position;

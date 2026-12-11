@@ -24,14 +24,17 @@ if [ ! -x "$bin" ]; then
   exit 1
 fi
 
-lock_wallpaper=/tmp/opencode/ailunia-lock-wallpaper.png
-if [ ! -f "$lock_wallpaper" ]; then
-  cp "$root/noctalia/assets/noctalia-wallpaper.png" "$lock_wallpaper"
-fi
 mkdir -p "$base" /tmp/opencode
+lock_wallpaper=/tmp/opencode/ailunia-lock-wallpaper.png
+# Always refresh: a stale cached copy silently kept the pre-rebrand wallpaper in
+# the lockscreen baselines (the panel matched, the blurred background did not).
+cp "$root/noctalia/assets/noctalia-wallpaper.png" "$lock_wallpaper"
 
 check() {
   local name=$1 scale=$2 lock=$3 baseline=$4 crop=$5 surface=${6:-} screen_corners=${7:-false}
+  if [ -n "${AILUNIA_GOLDEN_ONLY:-}" ] && [ "$name" != "$AILUNIA_GOLDEN_ONLY" ]; then
+    return 0
+  fi
   local run=$base/run-$name-$$ log=$base/check-$name.log
   local -a env_args=(
     "AILUNIA_RUN_DIR=$run"

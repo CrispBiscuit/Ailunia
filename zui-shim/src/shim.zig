@@ -63,6 +63,19 @@ const CFrame = extern struct {
     draws: u32,
 };
 
+const CMemory = extern struct {
+    swapchain: u64,
+    canvas: u64,
+    pictures: u64,
+    glyphs: u64,
+    paths: u64,
+    layers: u64,
+    records: u64,
+    staging: u64,
+    images: u32,
+    chunks: u32,
+};
+
 const CQuad = extern struct {
     dest: CRect,
     source: CRect,
@@ -97,6 +110,7 @@ const CCommand = extern struct {
 const command_box: u32 = 0;
 const command_push: u32 = 1;
 const command_pop: u32 = 2;
+const command_shadow: u32 = 3;
 const command_picture: u32 = 4;
 const command_glyphs: u32 = 5;
 const command_erase: u32 = 7;
@@ -116,6 +130,7 @@ comptime {
     std.debug.assert(@sizeOf(CColor) == 16);
     std.debug.assert(@sizeOf(CRadii) == 16);
     std.debug.assert(@sizeOf(CFrame) == 12);
+    std.debug.assert(@sizeOf(CMemory) == 72);
     std.debug.assert(@sizeOf(CQuad) == 32);
     std.debug.assert(@sizeOf(CCommand) == 280);
     std.debug.assert(@offsetOf(CCommand, "rect") == 8);
@@ -233,6 +248,21 @@ fn addBox(scene: *zui.Scene, command: *const CCommand) void {
         .radii = toRadii(command.radii),
         .fill = fill,
         .edge = edge,
+    } });
+}
+
+fn addShadow(scene: *zui.Scene, command: *const CCommand) void {
+    const opacity = std.math.clamp(command.opacity, 0.0, 1.0);
+    const color = toColor(command.fill);
+    scene.item(command.tag, .{ .shadow = .{
+        .rect = toRect(command.rect),
+        .radii = toRadii(command.radii),
+        .shadow = .{
+            .color = .{ color[0], color[1], color[2], color[3] * opacity },
+            .offset = .{ command.clip.x, command.clip.y },
+            .blur = command.clip.width,
+            .spread = command.clip.height,
+        },
     } });
 }
 
@@ -405,6 +435,7 @@ pub export fn ailunia_zui_submit(
         for (items[0..count]) |*command| {
             switch (command.kind) {
                 command_box => addBox(scene, command),
+                command_shadow => addShadow(scene, command),
                 command_push => addPush(scene, command),
                 command_pop => scene.pop(),
                 command_picture, command_erase => {
@@ -513,6 +544,29 @@ pub export fn ailunia_zui_picture_present(self: ?*Handle, key: ?[*:0]const u8) c
     const handle = self orelse return Status.invalid_argument;
     const key_ptr = key orelse return Status.invalid_argument;
     return if (handle.canvas.atlas.pictureSize(std.mem.span(key_ptr)) != null) 1 else 0;
+}
+
+pub export fn ailunia_zui_picture_trim(self: ?*Handle, limit_bytes: u64) callconv(.c) void {
+    const handle = self orelse return;
+    handle.canvas.pictureTrim(limit_bytes);
+}
+
+pub export fn ailunia_zui_memory_info(self: ?*Handle, out_memory: ?*CMemory) callconv(.c) void {
+    const handle = self orelse return;
+    const out = out_memory orelse return;
+    const m = handle.canvas.memory();
+    out.* = .{
+        .swapchain = m.swapchain,
+        .canvas = m.canvas,
+        .pictures = m.pictures,
+        .glyphs = m.glyphs,
+        .paths = m.paths,
+        .layers = m.layers,
+        .records = m.records,
+        .staging = m.staging,
+        .images = m.images,
+        .chunks = m.chunks,
+    };
 }
 
 pub export fn ailunia_zui_now_ns() callconv(.c) u64 {

@@ -111,7 +111,7 @@ cy = 360.0
 layer = "top"
 position = "top"
 thickness = 34
-background_opacity = 1.0
+background_opacity = __BAR_OPACITY__
 compositor_blur = false
 radius = 12
 margin_ends = 180
@@ -184,6 +184,7 @@ sed -i -e "s/__SETUP_WIZARD__/${AILUNIA_SETUP_WIZARD:-false}/" \
   -e "s/__SCREEN_CORNERS__/${AILUNIA_SCREEN_CORNERS:-false}/" \
   -e "s/__DESKTOP_WIDGETS_ENABLED__/$desktop_widgets_enabled/" \
   -e "s|__DESKTOP_WIDGET_TYPE__|${AILUNIA_DESKTOP_WIDGET_TYPE:-local/ailunia-fixture:widget}|" \
+  -e "s|__BAR_OPACITY__|${AILUNIA_BAR_OPACITY:-1.0}|" \
   -e "s|__PLUGIN_SOURCE__|$config_home/noctalia/local-plugins|" \
   -e "s|__PLUGINS_ENABLED__|$plugins_enabled|" \
   "$config_home/noctalia/config.toml"
@@ -243,11 +244,48 @@ ipc() {
     "$bin" msg "$@" >>"$run/ipc.log" 2>&1 || true
 }
 
+grab() {
+  WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" grim "$1" 2>/dev/null || true
+}
+
 if [ "${AILUNIA_LOCK:-0}" = "1" ]; then
+  grab "$run/pre-lock.png"
   XDG_CONFIG_HOME="$config_home" XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$run/cache" \
     XDG_DATA_HOME="$run/data" WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" \
     "$bin" msg session lock >/dev/null 2>&1 || true
   sleep "${AILUNIA_LOCK_WAIT:-8}"
+  if [ -z "${AILUNIA_SURFACE:-}" ] && [ -z "${AILUNIA_LOCK_TRANSITION_PROGRESS:-}" ] \
+      && [ -s "$run/pre-lock.png" ]; then
+    # The first lock frame can be delayed under headless (D-Bus/MPRIS, font atlas
+    # or GPU warm-up). Probe until the screen changes so a slow start is not
+    # mistaken for "no lock screen".
+    probes=${AILUNIA_LOCK_READY_TIMEOUT:-20}
+    while [ "$probes" -gt 0 ]; do
+      grab "$run/lock-probe.png"
+      if python3 - "$run/pre-lock.png" "$run/lock-probe.png" <<'PY'
+import sys
+import warnings
+
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+try:
+    from PIL import Image, ImageChops
+    before = Image.open(sys.argv[1]).convert("RGB")
+    after = Image.open(sys.argv[2]).convert("RGB")
+except Exception:
+    raise SystemExit(1)
+if before.size != after.size:
+    raise SystemExit(0)
+pixels = list(ImageChops.difference(before, after).getdata())
+changed = sum(1 for r, g, b in pixels if max(r, g, b) > 8)
+raise SystemExit(0 if changed / len(pixels) > 0.05 else 1)
+PY
+      then
+        break
+      fi
+      probes=$((probes - 1))
+      sleep 1
+    done
+  fi
 fi
 
 WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" umbriel msg cheatsheet-close >/dev/null 2>&1 || true

@@ -73,3 +73,8 @@ zui 版 Noctalia：用 **zui (Zig/Vulkan)** 替换 noctalia 的 **GLES + Cairo/P
   包括实际触发的 screen_recorder region overlay。详见 `docs/14-m5.md`。
 - 已完成的先期工作（在 noctalia fork 上验证过）：内存回收 patch、
   `plugins stats` 计量 —— 见 `docs/04-measurements.md`。
+
+## 交接
+
+当前实现状态、已知问题、构建/验证/调试方法和建议顺序见
+[`HANDOVER.md`](HANDOVER.md)。

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Headless check for the M0 smoke test: umbriel on the wlroots headless backend -> zui smoke.
 set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 RUN=${RUN:-/tmp/opencode/ailunia-run}
-BIN=${BIN:-/home/kisuginana/Ailunia/zui-shim/zig-out/bin/ailunia-zui-smoke}
+BIN=${BIN:-$here/../zig-out/bin/ailunia-zui-smoke}
 SHOT=${SHOT:-$RUN/smoke.png}
 rm -rf "$RUN"
 mkdir -p "$RUN"
