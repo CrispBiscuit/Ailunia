@@ -1,5 +1,9 @@
 # Ailunia
 
+<img src="docs/assets/ailunia-logo.png" width="160" alt="Ailunia logo">
+
+包名 / 应用 ID：`icu.mismiaow.ailunia`。
+
 zui 版 Noctalia：用 **zui (Zig/Vulkan)** 替换 noctalia 的 **GLES + Cairo/Pango** 渲染层，
 保留 noctalia 的全部功能、配置、插件 API 与外观，先只支持 **umbriel** 合成器。
 

@@ -90,6 +90,7 @@ while IFS=$'\t' read -r kind id plugin path; do
   else
     echo "plugin: $id ok"
   fi
+  sleep 0.5
 done <<<"$entries"
 
 echo "plugin: $ok/$count ok, $fail failed, $skip skipped"

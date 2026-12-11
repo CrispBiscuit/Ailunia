@@ -1783,7 +1783,7 @@ void Application::initSessionBusServices() {
   if (m_bus != nullptr) {
     try {
       m_debugService = std::make_unique<DebugService>(*m_bus, m_notificationManager);
-      kLog.info("debug service active on dev.noctalia.Debug");
+      kLog.info("debug service active on icu.mismiaow.ailunia.Debug");
     } catch (const std::exception& e) {
       kLog.warn("debug service disabled: {}", e.what());
       m_debugService.reset();

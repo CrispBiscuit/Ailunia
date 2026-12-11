@@ -67,6 +67,7 @@ check() {
       exit 1
     fi
     results+=("$run/shot.png")
+    sleep 0.5
   done
 
   python3 - "$name" "$crop" "${results[0]}" "${results[1]}" "$gate" <<'PY'

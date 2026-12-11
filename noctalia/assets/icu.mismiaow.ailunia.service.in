@@ -1,6 +1,6 @@
 [Unit]
-Description=Noctalia Wayland shell
-Documentation=https://github.com/noctalia-dev/noctalia
+Description=Ailunia Wayland shell
+Documentation=https://github.com/mismiaow/ailunia
 PartOf=graphical-session.target
 Before=graphical-session.target
 

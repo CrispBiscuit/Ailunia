@@ -12,6 +12,9 @@ struct ApplicationIdentity {
   // Prefix of the environment variables the library reads, for example <envPrefix>_LOG_LEVEL,
   // <envPrefix>_APP_ASSETS_DIR, <envPrefix>_LIBRARY_ASSETS_DIR, <envPrefix>_CONFIG_HOME, and <envPrefix>_PROFILE.
   std::string envPrefix;
+  // Reverse-DNS application/package id used by desktop entries, icons, D-Bus
+  // names and the systemd unit.
+  std::string appId;
 };
 
 void setApplicationIdentity(ApplicationIdentity identity);

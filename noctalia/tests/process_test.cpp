@@ -247,7 +247,7 @@ namespace {
     // Noctalia user service.
     TEST_CHECK(
         process::cgroupIndicatesSystemdUserManager(
-            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/noctalia.service\n", 1000
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/icu.mismiaow.ailunia.service\n", 1000
         )
     );
     // Login session scope.
@@ -256,12 +256,12 @@ namespace {
     );
     // Another user's manager.
     TEST_CHECK(!process::cgroupIndicatesSystemdUserManager(
-        "0::/user.slice/user-1001.slice/user@1001.service/app.slice/noctalia.service\n", 1000
+        "0::/user.slice/user-1001.slice/user@1001.service/app.slice/icu.mismiaow.ailunia.service\n", 1000
     ));
     // Legacy cgroup v1 dump.
     TEST_CHECK(
         process::cgroupIndicatesSystemdUserManager(
-            "1:name=systemd:/user.slice/user-1000.slice/user@1000.service/app.slice/noctalia.service\n", 1000
+            "1:name=systemd:/user.slice/user-1000.slice/user@1000.service/app.slice/icu.mismiaow.ailunia.service\n", 1000
         )
     );
     TEST_CHECK(!process::cgroupIndicatesSystemdUserManager("", 1000));

@@ -1,4 +1,4 @@
-project('noctalia', ['c', 'cpp'],
+project('icu.mismiaow.ailunia', ['c', 'cpp'],
   version: files('VERSION'),
   meson_version: '>=1.1',
   default_options: [
@@ -1147,8 +1147,8 @@ noctalia_session_config.set(
   get_option('prefix') / get_option('bindir') / 'noctalia',
 )
 configure_file(
-  input: 'assets/noctalia.service.in',
-  output: 'noctalia.service',
+  input: 'assets/icu.mismiaow.ailunia.service.in',
+  output: 'icu.mismiaow.ailunia.service',
   configuration: noctalia_session_config,
   install_dir: get_option('datadir') / 'noctalia' / 'assets',
 )
@@ -1175,18 +1175,27 @@ executable('noctalia-pam-helper',
 
 install_subdir('assets',
   install_dir: get_option('datadir') / 'noctalia',
-  exclude_files: ['dev.noctalia.Noctalia.desktop', 'dev.noctalia.Noctalia.Annotator.desktop', 'noctalia.service.in'],
+  exclude_files: [
+    'icu.mismiaow.ailunia.desktop',
+    'icu.mismiaow.ailunia.Annotator.desktop',
+    'icu.mismiaow.ailunia.service.in',
+  ],
 )
 
 install_data(
-  'assets/dev.noctalia.Noctalia.desktop',
-  'assets/dev.noctalia.Noctalia.Annotator.desktop',
+  'assets/icu.mismiaow.ailunia.desktop',
+  'assets/icu.mismiaow.ailunia.Annotator.desktop',
   install_dir: get_option('datadir') / 'applications',
 )
 
 install_data(
-  'assets/noctalia.svg',
+  'assets/icu.mismiaow.ailunia.svg',
   install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'apps',
+)
+
+install_data(
+  'assets/icu.mismiaow.ailunia.png',
+  install_dir: get_option('datadir') / 'icons' / 'hicolor' / '512x512' / 'apps',
 )
 
 if build_tests

@@ -102,8 +102,8 @@ namespace {
   }
 
   void testSharedNamespaceDoesNotIdentifyApplication() {
-    const DesktopEntry noctalia = issueEntry("dev.noctalia.Noctalia", "Noctalia", "noctalia");
-    const DesktopEntry luciole = issueEntry("dev.noctalia.luciole", "Luciole", "luciole");
+    const DesktopEntry noctalia = issueEntry("icu.mismiaow.ailunia.Noctalia", "Noctalia", "noctalia");
+    const DesktopEntry luciole = issueEntry("icu.mismiaow.ailunia.luciole", "Luciole", "luciole");
     const auto shellOnly = std::array<DesktopEntry, 1>{noctalia};
     TEST_CHECK(!app_identity::findDesktopEntry(luciole.id, shellOnly));
     const DesktopEntry unresolved = app_identity::resolveRunningDesktopEntry(luciole.id, shellOnly);
@@ -122,7 +122,7 @@ namespace {
     TEST_CHECK(!app_identity::findDesktopEntry(noctalia.id, std::array<DesktopEntry, 1>{luciole}));
 
     auto terminal = issueEntry("terminal", "Terminal", "terminal");
-    terminal.startupWmClass = "dev.noctalia.Terminal";
+    terminal.startupWmClass = "icu.mismiaow.ailunia.Terminal";
     TEST_CHECK(!app_identity::findDesktopEntry(luciole.id, std::array<DesktopEntry, 1>{terminal}));
     TEST_CHECK(!app_identity::findDesktopEntry("noctalia", std::array<DesktopEntry, 1>{terminal}));
     TEST_CHECK(!app_identity::findDesktopEntry("luciole", shellOnly));

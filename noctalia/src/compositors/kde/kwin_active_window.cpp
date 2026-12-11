@@ -18,9 +18,9 @@ namespace {
 
   constexpr Logger kLog("kwin_active_window");
 
-  const sdbus::ServiceName kBusName{"dev.noctalia.KWinActiveWindow"};
-  const sdbus::ObjectPath kObjectPath{"/dev/noctalia/KWinActiveWindow"};
-  constexpr auto kInterface = "dev.noctalia.KWinActiveWindow";
+  const sdbus::ServiceName kBusName{"icu.mismiaow.ailunia.KWinActiveWindow"};
+  const sdbus::ObjectPath kObjectPath{"/icu/mismiaow/ailunia/KWinActiveWindow"};
+  constexpr auto kInterface = "icu.mismiaow.ailunia.KWinActiveWindow";
   constexpr auto kScriptLabel = "noctalia-active-window";
 
   const sdbus::ServiceName kKwinBusName{"org.kde.KWin"};
@@ -33,9 +33,9 @@ namespace {
   constexpr char kFieldSeparator = '\x1e';
 
   constexpr std::string_view kScriptSource = R"js(
-const BUS = "dev.noctalia.KWinActiveWindow";
-const PATH = "/dev/noctalia/KWinActiveWindow";
-const IFACE = "dev.noctalia.KWinActiveWindow";
+const BUS = "icu.mismiaow.ailunia.KWinActiveWindow";
+const PATH = "/icu/mismiaow/ailunia/KWinActiveWindow";
+const IFACE = "icu.mismiaow.ailunia.KWinActiveWindow";
 const RECORD_SEP = "\x1F";
 const FIELD_SEP = "\x1e";
 

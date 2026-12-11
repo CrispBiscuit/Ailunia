@@ -101,7 +101,7 @@ namespace {
   }
 
   void focusExistingSettingsWindow(CompositorPlatform& platform, WaylandConnection& wayland, wl_surface* surface) {
-    static constexpr std::string_view kSettingsAppId = "dev.noctalia.Noctalia";
+    static constexpr std::string_view kSettingsAppId = "icu.mismiaow.ailunia.Settings";
     wayland.activateSurface(surface);
     platform.activateToplevelForAppId(kSettingsAppId);
   }
@@ -514,7 +514,7 @@ void SettingsWindow::open(std::string context) {
       .minWidth = minWidth,
       .minHeight = minHeight,
       .title = i18n::tr("settings.window.native-title"),
-      .appId = "dev.noctalia.Noctalia",
+      .appId = "icu.mismiaow.ailunia.Settings",
   };
 
   if (!m_surface->initialize(output, cfg)) {
