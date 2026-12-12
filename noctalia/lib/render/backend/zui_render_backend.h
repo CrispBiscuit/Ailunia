@@ -192,4 +192,5 @@ private:
   Color m_background = rgba(0.0F, 0.0F, 0.0F, 0.0F);
   std::uint64_t m_lastTrimNs = 0;
   bool m_submitErrorLogged = false;
+  bool m_partialFrameLogged = false;
 };

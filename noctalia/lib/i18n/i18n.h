@@ -20,7 +20,7 @@
 // Trailing arguments are alternating name/value pairs. Values may be any type
 // formattable by std::format; names must be convertible to string_view.
 // A key the active language lacks falls back to English. A key missing from English too renders as
-// "!!key!!" so the bug is visible. An empty key renders as "".
+// "!!key!!" so the bug is visible. An empty key or an explicitly empty translation renders as "".
 
 namespace i18n {
 
@@ -64,7 +64,7 @@ namespace i18n {
     }
     const auto catalog = Service::instance().catalog();
     const auto raw = catalog->lookup(key);
-    if (raw.empty()) {
+    if (raw.data() == nullptr) {
       return std::format("!!{}!!", key);
     }
     if constexpr (sizeof...(Args) == 0) {

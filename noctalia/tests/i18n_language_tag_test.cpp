@@ -23,29 +23,34 @@ namespace {
       out.close();
       TEST_CHECK(out.good());
     };
-    write("en.json", R"({"title":"Color","menu":{"open":"Open {name}"},"empty":"English"})");
+    write("en.json", R"({"title":"Color","menu":{"open":"Open {name}"},"empty":"English","blank":""})");
     write("en-GB.json", R"({"title":"Colour"})");
-    write("zh-Hans.json", R"({"title":"颜色","extra":"中文","empty":""})");
+    write("zh-Hans.json", R"({"title":"颜色","extra":"中文","empty":"","blank":"中文","local-blank":""})");
     write("ar.json", R"({"menu":{"open":"فتح {name}"}})");
     TEST_CHECK(::setenv("NOCTALIA_APP_ASSETS_DIR", root.c_str(), 1) == 0);
 
     auto& service = i18n::Service::instance();
     service.init("en");
     TEST_CHECK(i18n::tr("title") == "Color");
+    TEST_CHECK(i18n::tr("blank").empty());
+    TEST_CHECK(i18n::tr("missing") == "!!missing!!");
     service.setLanguage("en_US.UTF-8");
     TEST_CHECK(service.language() == "en" && service.requestedLanguage() == "en-US");
     TEST_CHECK(i18n::tr("title") == "Color");
     service.setLanguage("en-GB");
     TEST_CHECK(i18n::tr("title") == "Colour");
+    TEST_CHECK(i18n::tr("blank").empty());
     TEST_CHECK(i18n::tr("menu.open", "name", "A") == "Open A");
 
     service.setLanguage("zh_CN");
     const auto chinese = service.catalog();
     const auto title = chinese->lookup("title");
     TEST_CHECK(chinese->language == "zh-Hans" && chinese->requestedLanguage == "zh-CN");
-    TEST_CHECK(chinese->size() == 4);
+    TEST_CHECK(chinese->size() == 6);
     TEST_CHECK(title == "颜色" && i18n::tr("extra") == "中文");
-    TEST_CHECK(i18n::tr("empty") == "!!empty!!");
+    TEST_CHECK(i18n::tr("empty").empty() && i18n::tr("empty", "name", "B").empty());
+    TEST_CHECK(i18n::tr("blank") == "中文" && i18n::tr("local-blank").empty());
+    TEST_CHECK(chinese->lookup("local-blank").data() != nullptr && chinese->lookup("missing").data() == nullptr);
     TEST_CHECK(i18n::tr("menu.open", "name", "B") == "Open B");
     service.setLanguage("zh-CN");
     TEST_CHECK(service.catalog() == chinese);
@@ -56,13 +61,17 @@ namespace {
     TEST_CHECK(service.rtl() && service.lookup("title") == "Color");
     TEST_CHECK(i18n::tr("menu.open", "name", "C") == "فتح C");
     TEST_CHECK(i18n::tr("extra") == "!!extra!!");
+    TEST_CHECK(i18n::tr("empty") == "English" && i18n::tr("blank").empty());
+    TEST_CHECK(i18n::tr("local-blank") == "!!local-blank!!");
     TEST_CHECK(title == "颜色" && chinese->lookup("extra") == "中文");
     fs::remove(dir / "en.json");
     service.setLanguage("en");
     TEST_CHECK(!service.rtl() && i18n::tr("menu.open", "name", "D") == "Open D");
+    TEST_CHECK(i18n::tr("blank").empty());
     write("en.json", R"({"title":"New"})");
     service.init("en");
     TEST_CHECK(service.lookup("title") == "New" && service.lookup("menu.open").empty());
+    TEST_CHECK(i18n::tr("blank") == "!!blank!!");
     fs::remove_all(root);
   }
 

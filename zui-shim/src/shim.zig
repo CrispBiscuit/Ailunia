@@ -21,7 +21,7 @@ const Status = struct {
     const unavailable: c_int = 1;
     const out_of_memory: c_int = 2;
     const invalid_argument: c_int = 3;
-    const unsupported: c_int = 4;
+    const partial: c_int = 5;
 };
 
 const CSurface = extern struct {
@@ -634,6 +634,7 @@ pub export fn ailunia_zui_submit(
     background: CColor,
     out_frame: ?*CFrame,
 ) callconv(.c) c_int {
+    if (out_frame) |out| out.* = std.mem.zeroes(CFrame);
     const handle = self orelse return Status.invalid_argument;
     if (count > 0 and commands == null) {
         return Status.invalid_argument;
@@ -708,7 +709,16 @@ pub export fn ailunia_zui_submit(
         };
     }
 
-    return if (supported) Status.ok else Status.unsupported;
+    // A skipped command does not undo the presentation performed by frame().
+    // This result also applies when the remaining scene had no damage.
+    return if (supported) Status.ok else Status.partial;
+}
+
+test "early submit failure clears prior presentation and retry state" {
+    var out = CFrame{ .drawn = 1, .more = 1, .reserved16 = 0, .instances = 2, .draws = 1 };
+    const status = ailunia_zui_submit(null, 0, null, 0, null, 0, std.mem.zeroes(CColor), &out);
+    try std.testing.expectEqual(Status.invalid_argument, status);
+    try std.testing.expectEqual(std.mem.zeroes(CFrame), out);
 }
 
 pub export fn ailunia_zui_picture(

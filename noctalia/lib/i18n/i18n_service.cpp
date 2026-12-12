@@ -122,7 +122,7 @@ namespace i18n {
 
   std::string_view Catalog::store(std::string_view value) {
     if (value.empty()) {
-      return {};
+      return "";
     }
     auto* data = static_cast<char*>(m_strings.allocate(value.size(), alignof(char)));
     std::memcpy(data, value.data(), value.size());
@@ -135,8 +135,8 @@ namespace i18n {
       it = m_entries.try_emplace(store(key)).first;
     }
     auto& entry = it->second;
-    // An explicit empty translation is distinct from a missing key.
-    entry.text = value == entry.english ? entry.english : store(value);
+    // An unset English view compares equal to an explicit empty string.
+    entry.text = entry.english.data() != nullptr && value == entry.english ? entry.english : store(value);
     if (english) {
       entry.english = entry.text;
     }
@@ -144,7 +144,7 @@ namespace i18n {
 
   void Catalog::copyEnglish(const Catalog& previous) {
     for (const auto& [key, entry] : previous.m_entries) {
-      if (!entry.english.empty()) {
+      if (entry.english.data() != nullptr) {
         set(key, entry.english, true);
       }
     }

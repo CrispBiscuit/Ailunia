@@ -16,6 +16,8 @@
 #include <algorithm>
 #include <array>
 #include <cstdarg>
+#include <initializer_list>
+#include <limits>
 #include <numbers>
 #include <unordered_map>
 #include <utility>
@@ -35,7 +37,13 @@ namespace {
   uint64_t atlasGeneration = 0;
   uint32_t allocatedPages = 0;
   unsigned glyphUpdates = 0;
-  bool present = true;
+  struct SubmitResult {
+    int32_t status = AILUNIA_ZUI_OK;
+    bool drawn = true;
+    bool more = false;
+  };
+  std::vector<SubmitResult> submitResults;
+  std::size_t nextResult = 0;
   bool releaseWhenIdle = false;
   unsigned callbackCommits = 0;
   using Crop = std::pair<wl_fixed_t, wl_fixed_t>;
@@ -338,6 +346,45 @@ namespace {
     TEST_CHECK(atlas.empty());
   }
 
+  void checkInvalidRepeat(ZuiRenderBackend& renderer, RenderTarget& target) {
+    auto& textures = renderer.textureManager();
+    constexpr Pixel pixel{64, 32, 16, 255};
+    auto image = textures.loadFromRgba(pixel.data(), 1, 1);
+    const RenderImageDraw valid{
+        .texture = image.id, .width = 60, .height = 40,
+        .fitMode = RenderImageFitMode::Repeat, .textureWidth = 17, .textureHeight = 13,
+    };
+    const auto before = uploads, beforeRepeat = repeatUploads;
+    TEST_CHECK(atlas.empty());
+    // The period is valid. Either destination extent alone must suppress
+    // both the visible image and its erase mask before any upload.
+    constexpr auto inf = std::numeric_limits<float>::infinity();
+    for (float value : {0.0F, -1.0F, inf, -inf, std::numeric_limits<float>::quiet_NaN()}) {
+      for (bool width : {true, false}) {
+        auto invalid = valid;
+        (width ? invalid.width : invalid.height) = value;
+        TEST_CHECK(renderer.beginFrame(target));
+        renderer.drawImage(invalid);
+        renderer.drawEraseImage(invalid);
+        renderer.endFrame(target);
+        TEST_CHECK(commands.empty() && submittedQuads.empty());
+        TEST_CHECK(uploads == before && repeatUploads == beforeRepeat && atlas.empty());
+      }
+    }
+    TEST_CHECK(renderer.beginFrame(target));
+    renderer.drawImage(valid);
+    renderer.drawEraseImage(valid);
+    renderer.endFrame(target);
+    TEST_CHECK(uploads == before + 1 && repeatUploads == beforeRepeat + 1 && atlas.size() == 1);
+    TEST_CHECK(commands.size() == 6);
+    TEST_CHECK(commands[1].kind == AILUNIA_ZUI_COMMAND_PICTURE && commands[4].kind == AILUNIA_ZUI_COMMAND_ERASE);
+    TEST_CHECK(commands[1].fit == AILUNIA_ZUI_FIT_REPEAT && commands[4].fit == AILUNIA_ZUI_FIT_REPEAT);
+    textures.unload(image);
+    TEST_CHECK(renderer.beginFrame(target));
+    renderer.endFrame(target);
+    TEST_CHECK(atlas.empty());
+  }
+
   void checkIconMasks(ZuiRenderBackend& renderer, RenderTarget& target) {
     auto& textures = renderer.textureManager();
     const std::uint8_t mask[]{0, 255, 50, 128, 255, 0};
@@ -558,29 +605,59 @@ namespace {
     target.create(surface.wlSurface(), renderer);
     target.setContentScale(surface.effectiveBufferScale());
     target.resize(127, 129);
-    auto frame = [&](bool drawn) {
-      present = drawn;
+    auto frame = [&](std::initializer_list<SubmitResult> results) {
+      submitResults = results;
+      nextResult = 0;
       TEST_CHECK(renderer.beginFrame(target));
       renderer.drawFullscreenTint(rgba(1, 1, 1, 1));
       renderer.endFrame(target);
+      TEST_CHECK(nextResult == submitResults.size());
+      submitResults.clear();
     };
+    static_assert(AILUNIA_ZUI_SUBMIT_PARTIAL == 5);
+    constexpr SubmitResult drawn{}, skipped{.drawn = false};
     const Crop expected{wl_fixed_from_double(126.25), wl_fixed_from_double(128.75)};
-    frame(true);
+    frame({drawn});
     TEST_CHECK(committedCrop == expected);
-    frame(false);
+    frame({skipped});
     TEST_CHECK(committedCrop == expected && callbackCommits == 1);
 
     // The new configuration would use the whole buffer. Only a successful swap may unset the old crop.
     surface.onConfigure(104, 104);
-    frame(false);
+    frame({skipped});
     TEST_CHECK(committedCrop == expected && callbackCommits == 2);
-    frame(true);
+    frame({drawn});
     TEST_CHECK(committedCrop == unsetCrop);
     surface.onConfigure(101, 103);
-    frame(false);
+    frame({skipped});
     TEST_CHECK(committedCrop == unsetCrop && callbackCommits == 3);
-    frame(true);
+    frame({drawn});
     TEST_CHECK(committedCrop == expected);
+
+    // PARTIAL may need another submission. A no-damage final attempt
+    // must not roll back the crop of an earlier, already presented frame.
+    surface.onConfigure(104, 104);
+    frame({{AILUNIA_ZUI_SUBMIT_PARTIAL, true, true}, skipped});
+    TEST_CHECK(committedCrop == unsetCrop && callbackCommits == 3);
+    surface.onConfigure(101, 103);
+    frame({{AILUNIA_ZUI_SUBMIT_PARTIAL, false, true}, drawn});
+    TEST_CHECK(committedCrop == expected && callbackCommits == 3);
+
+    surface.onConfigure(104, 104);
+    frame({{AILUNIA_ZUI_SUBMIT_PARTIAL, false}});
+    TEST_CHECK(committedCrop == expected && callbackCommits == 4);
+    frame({{AILUNIA_ZUI_SUBMIT_PARTIAL, true}});
+    TEST_CHECK(committedCrop == unsetCrop && callbackCommits == 4);
+
+    // Older shims could report an unsupported command after a buffer swap.
+    surface.onConfigure(101, 103);
+    frame({{AILUNIA_ZUI_ERROR_UNSUPPORTED, true}});
+    TEST_CHECK(committedCrop == expected && callbackCommits == 4);
+    surface.onConfigure(104, 104);
+    frame({{AILUNIA_ZUI_ERROR_UNAVAILABLE, false}});
+    TEST_CHECK(committedCrop == expected && callbackCommits == 5);
+    frame({drawn});
+    TEST_CHECK(committedCrop == unsetCrop && callbackCommits == 5);
   }
 }
 
@@ -655,12 +732,20 @@ extern "C" {
   int32_t __wrap_ailunia_zui_submit(ailunia_zui*, uint64_t, const ailunia_zui_command* cmds, size_t count,
                                     const ailunia_zui_quad* quads, size_t quadCount, ailunia_zui_color,
                                     ailunia_zui_frame* frame) {
-    commands.assign(cmds, cmds + count);
+    TEST_CHECK(frame && (cmds || !count) && (quads || !quadCount));
+    commands.clear();
+    if (count) commands.assign(cmds, cmds + count);
     submittedQuads.clear();
     if (quadCount) submittedQuads.assign(quads, quads + quadCount);
-    frame->drawn = present;
-    if (present) committedCrop = pendingCrop;
-    return AILUNIA_ZUI_OK;
+    SubmitResult result;
+    if (!submitResults.empty()) {
+      TEST_CHECK(nextResult < submitResults.size());
+      result = submitResults[nextResult++];
+    }
+    frame->drawn = result.drawn;
+    frame->more = result.more;
+    if (result.drawn) committedCrop = pendingCrop;
+    return result.status;
   }
 }
 
@@ -743,6 +828,7 @@ int main() {
   TEST_CHECK(releaseWhenIdle && exactUploads > 0);
   target.setReleaseSwapchainWhenIdle(false);
   checkWallpaperProjection(renderer, target);
+  checkInvalidRepeat(renderer, target);
   checkCardShadow(renderer, target);
   TEST_CHECK(!releaseWhenIdle);
   checkIconMasks(renderer, target);

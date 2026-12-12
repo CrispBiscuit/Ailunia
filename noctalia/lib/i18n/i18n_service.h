@@ -30,6 +30,7 @@ namespace i18n {
     void set(std::string_view key, std::string_view value, bool english);
     void copyEnglish(const Catalog& previous);
     std::size_t size() const noexcept { return m_entries.size(); }
+    // Only a missing key has null data. An explicit empty value points to "".
     std::string_view lookup(std::string_view dottedKey) const;
   };
 

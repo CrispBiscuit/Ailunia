@@ -26,6 +26,9 @@ zig build smoke           # 构建 C 版矩形冒烟程序
 - 只跨 `extern "C"`；结构体全部是 POD，不含 C++/Zig 容器。
 - 一帧一次提交：C++ 侧把整帧写进 `ailunia_zui_command[]`，调用一次
   `ailunia_zui_submit()`；Zig 侧不回调 C++。
+- `AILUNIA_ZUI_SUBMIT_PARTIAL` 表示跳过了不支持的命令，其余场景照常处理。
+  对完整帧和部分帧，都以 `frame.drawn` 判断是否已提交缓冲，用 `frame.more` 判断是否继续。
+  只有这一轮所有尝试都没有提交时才恢复旧视口并补交帧回调。提前失败会清空输出。
 - zui 拥有像素与 GPU 资源；C++ 只持有不透明 `ailunia_zui*`。
 - 颜色是直通（非预乘）RGBA，逻辑像素，原点左上。
 - 支持 `BOX`、`PICTURE`、`GLYPHS`、`PUSH`、`POP`、`SHADOW`、`ERASE`、`ARC` 和 `PATH`。
@@ -66,13 +69,15 @@ scene diff，同一父组下的 tag 必须稳定且唯一。`tag = 0` 合法但�
 ```sh
 # 当前图形会话（会打开一个测试窗口）
 WAYLAND_DISPLAY=wayland-1 ./zig-out/bin/ailunia-zui-smoke --seconds 3
+WAYLAND_DISPLAY=wayland-1 ./zig-out/bin/ailunia-zui-smoke --seconds 3 --missing-repeat
 
 # 无头：umbriel 直接跑 wlroots headless 后端，不需要 greeter 父合成器
 ./examples/headless-smoke.sh
 ```
 
-通过标准：日志出现 `frame drawn=1 instances=3 draws=1` 且
-`--seconds` 到点自动退出；截图里能看到圆角矩形。
+两种模式均须在时限内正常退出，日志中至少出现一次 `frame drawn=1`。
+`--missing-repeat` 在三个矩形之后添加缺图的平铺命令，须记录 `partial status=5`，
+且矩形和背景与普通模式保持一致。
 
 ## 接进 noctalia
 

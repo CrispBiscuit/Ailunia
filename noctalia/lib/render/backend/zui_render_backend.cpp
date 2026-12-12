@@ -59,6 +59,10 @@ namespace {
     return ailunia_zui_color{color.r, color.g, color.b, color.a};
   }
 
+  bool validImageExtent(const RenderImageDraw& draw) {
+    return draw.width > 0 && draw.height > 0 && std::isfinite(draw.width) && std::isfinite(draw.height);
+  }
+
   void setImageFit(const RenderImageDraw& draw, ZuiPicture& picture, ailunia_zui_command& command) {
     if (draw.fitMode == RenderImageFitMode::Repeat && draw.textureWidth > 0 && draw.textureHeight > 0
         && std::isfinite(draw.textureWidth) && std::isfinite(draw.textureHeight)) {
@@ -299,14 +303,21 @@ void ZuiRenderBackend::endFrame(RenderTarget& target) {
         m_target->handle(), now, m_commands.empty() ? nullptr : m_commands.data(), m_commands.size(),
         m_quads.empty() ? nullptr : m_quads.data(), m_quads.size(), toAbiColor(m_background), &frame
     );
-    if (status != AILUNIA_ZUI_OK) {
+    // A skipped command and a buffer commit are independent. Also honor
+    // older shims which could report UNSUPPORTED after a successful present.
+    presented = presented || frame.drawn != 0;
+    if (status == AILUNIA_ZUI_SUBMIT_PARTIAL) {
+      if (!m_partialFrameLogged) {
+        kLog.warn("zui: skipped unsupported draw commands");
+        m_partialFrameLogged = true;
+      }
+    } else if (status != AILUNIA_ZUI_OK) {
       if (!m_submitErrorLogged) {
         kLog.warn("zui: submit failed (status {})", status);
         m_submitErrorLogged = true;
       }
       break;
     }
-    presented = presented || frame.drawn != 0;
     if (!frame.more) {
       break;
     }
@@ -716,7 +727,7 @@ void ZuiRenderBackend::drawRect(
 }
 
 void ZuiRenderBackend::drawImage(const RenderImageDraw& draw) {
-  if (m_target == nullptr || !draw.texture.valid()) {
+  if (m_target == nullptr || !draw.texture.valid() || !validImageExtent(draw)) {
     if (traceLayers() && m_recordingLayer != 0) {
       kLog.info("layer drawImage early tex={} target={}", draw.texture.value(), m_target != nullptr);
     }
@@ -814,7 +825,7 @@ void ZuiRenderBackend::drawImage(const RenderImageDraw& draw) {
 }
 
 void ZuiRenderBackend::drawEraseImage(const RenderImageDraw& draw) {
-  if (m_target == nullptr || !draw.texture.valid()) {
+  if (m_target == nullptr || !draw.texture.valid() || !validImageExtent(draw)) {
     return;
   }
   if (layerForTexture(draw.texture) != nullptr) {

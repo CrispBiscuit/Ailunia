@@ -26,6 +26,9 @@ extern "C" {
 #define AILUNIA_ZUI_ERROR_OUT_OF_MEMORY 2
 #define AILUNIA_ZUI_ERROR_INVALID_ARGUMENT 3
 #define AILUNIA_ZUI_ERROR_UNSUPPORTED 4
+/* Nonfatal submit result: unsupported commands were skipped. The remaining
+ * scene was processed. Use frame.drawn for presentation, frame.more for work. */
+#define AILUNIA_ZUI_SUBMIT_PARTIAL 5
 
 /* Command kinds. */
 #define AILUNIA_ZUI_COMMAND_BOX 0u
@@ -106,7 +109,7 @@ typedef struct ailunia_zui_quad {
 
 
 typedef struct ailunia_zui_frame {
-  /* 1 if the surface was ready and a frame was submitted. */
+  /* 1 if a buffer was submitted, independently of command support. */
   uint8_t drawn;
   /* 1 if zui still has work (animation, uploads); submit another frame. */
   uint8_t more;
@@ -224,8 +227,9 @@ void ailunia_zui_trim_idle(void);
 void ailunia_zui_memory_info(ailunia_zui* self, ailunia_zui_memory* out_memory);
 
 /*
- * Builds the frame from `commands`, presents it, and fills out_frame.
- * `commands` may be NULL when count is 0. Returns one of the status codes.
+ * Builds the frame from `commands` and fills out_frame. A complete or partial
+ * scene may have no damage. Only out_frame->drawn indicates a presentation.
+ * Early errors clear out_frame. `commands` may be NULL when count is 0.
  */
 int32_t ailunia_zui_submit(
     ailunia_zui* self, uint64_t now_ns, const ailunia_zui_command* commands, size_t count,
