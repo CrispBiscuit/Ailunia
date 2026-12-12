@@ -167,7 +167,9 @@ Notes packagers hit often:
 
 Shipped under `third_party/`: Luau, fzy, Material Color Utilities; Wuffs ships under `lib/third_party/`, beside the shared UI library that uses it. Each carries its own license file beside the code.
 
-With `-Dsystem_libraries=true`, Meson uses system copies of all four instead; the option is all-or-nothing. None of them ship pkg-config files, so Meson finds them by library and header name on the compiler search paths:
+Ailunia uses 4 and 8 KiB pages in the [bundled Luau allocator](third_party/luau/VM/src/lmem.cpp) to reduce unused space in small plugin VMs. A system Luau build keeps its own allocator settings. The per-entry VM and memory limit are the same in both builds.
+
+With `-Dsystem_libraries=true`, Meson uses system copies of all four. The option is all-or-nothing. None of them ship pkg-config files, so Meson finds them by library and header name on the compiler search paths:
 
 | Library                  | Libraries                                                                             | Headers                          |
 | ------------------------ | ------------------------------------------------------------------------------------- | -------------------------------- |
