@@ -7,7 +7,7 @@
 - [x] [PR #1](https://github.com/lovesion/Ailunia/pull/1) 的锁屏与纹理键，以及 [PR #2](https://github.com/lovesion/Ailunia/pull/2) 的日历、农历和 1.25× 裁剪已分开验证。保留[历史工作项](https://github.com/CrispBiscuit/Ailunia/blob/2f14cbd8f18786358d7b60cb852c374d20e621b3/PLAN.md)。
 - [x] 在离线 CachyOS 的真实 umbriel 中复现 #4 贴栏插件面板与内置系统曲线故障。[维护者补图](https://github.com/lovesion/Ailunia/issues/4#issuecomment-7647006213)证实是系统页曲线变色块。
 - [x] 分列无插件空闲、日历、换图和真实插件实测，报告内存、线程与交互时延。只按实测报告达标范围。
-- [ ] 发布验证通过的改动和复现资料到 [PR #3](https://github.com/lovesion/Ailunia/pull/3)，核对远端提交、检查与评审。
+- [x] 发布验证通过的改动和复现资料到 [PR #3](https://github.com/lovesion/Ailunia/pull/3)，核对远端提交、检查与评审。
 
 # Plan
 
@@ -17,5 +17,7 @@
 - [x] 修复农历插件面板底色和系统监视器曲线，检查图标遮罩复用、分数缩放与刷新。
 - [x] 测真实插件的加载后回收收益和独立客户端响应。核对默认命令兼容性。
 - [x] 验证整库、历史截图与插件，换序测量并更新 [交接](HANDOFF.md)。录屏插件补丁只保留在本地。
-- [ ] 对比五插件的 Luau 分配块占用、实际驻留和停用后的回收，确认插件功能和隔离保持原样。
+- [x] 对比五插件的 Luau 分配块占用、实际驻留和停用后的回收，确认插件功能和隔离保持原样。
+- [x] 复查暂存安装包的插件入口与 #4，更新 PR 的插件测量和未决项。
+- [ ] 核实高图、静态曲线末值、半透明接缝和脚本启动失败时的退出路径。
 - [ ] 原机确认实际主题、私有插件与 Intel GEM。继续跟进 #4 和 PR 回复。

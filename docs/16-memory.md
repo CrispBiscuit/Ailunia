@@ -2,13 +2,13 @@
 
 ## 2026-12-12 · 空闲桌面、插件和可见响应
 
-这轮比较 [PR #3](https://github.com/lovesion/Ailunia/pull/3) 更新前的程序（SHA-256 前缀 `f69f8247`）与 [`ac85f71`](https://github.com/CrispBiscuit/Ailunia/commit/ac85f71e47f4db57becbebdb66f55f5625f434c2)（构建树 `3a6169e7`，安装树 `c5a1a283`）。下方保留前几次迭代，不能把各轮的节省相加。Meson 安装时移除构建目录的 RUNPATH，核对过两个 ELF，差异仅在 `.dynstr` 和 `.dynamic`。
+首组测量对比 [PR #3](https://github.com/lovesion/Ailunia/pull/3) 更新前的程序（SHA-256 前缀 `f69f8247`）与 [`ac85f71`](https://github.com/CrispBiscuit/Ailunia/commit/ac85f71e47f4db57becbebdb66f55f5625f434c2)（构建树 `3a6169e7`，安装树 `c5a1a283`）。下方保留前几次迭代，不能把各轮的节省相加。Meson 安装时移除构建目录的 RUNPATH，核对过两个 ELF，差异仅在 `.dynstr` 和 `.dynamic`。
 
-所有表格使用 MiB。CachyOS 客体 6 vCPU、8 GiB，umbriel 1.0.0，1280×720、1×、相同默认壁纸，Mesa 26.3.1 软件 Vulkan，LLVM 23.1.5，`LP_NUM_THREADS=2`。采样来自 shell 主进程的 `smaps_rollup` 和 `task`，不含合成器、独立命令客户端和系统服务。PSS 按共享比例折算，RSS 计入进程映射的所有驻留页，PSS_Anon 只计匿名部分。所有样本的 SwapPss 为 0。[逐次内存和线程](assets/idle-memory.csv) · [逐次响应](assets/idle-latency.csv)
+除另注外，内存使用 MiB。CachyOS 客体 6 vCPU、8 GiB，umbriel 1.0.0，1280×720、1×、相同默认壁纸，Mesa 26.3.1 软件 Vulkan，LLVM 23.1.5，`LP_NUM_THREADS=2`。采样来自 shell 主进程的 `smaps_rollup` 和 `task`，不含合成器、独立命令客户端和系统服务。PSS 按共享比例折算，RSS 计入进程映射的所有驻留页，PSS_Anon 只计匿名部分。所有样本的 SwapPss 为 0。[逐次内存和线程](assets/idle-memory.csv) · [逐次响应](assets/idle-latency.csv)
 
 ### 正常时钟和固定顶栏分开测
 
-安装树打开时钟、音量和电池，启动独立 PipeWire 和 WirePlumber 虚拟声卡，插件 VM 为 0。每秒读一次，75 次的中位数是 **PSS 45.45、RSS 48.39、13 个线程**。71 次同时低于 50 和 100，跨分钟有连续 4 次 PSS 超过 50，最高 53.11，RSS 峰值 57.05。另在日历保持打开 31 秒后取 5 次中位数，PSS / RSS 为 52.84 / 57.58，关闭再等 31 秒为 50.13 / 53.52。空闲中位数不能代表全过程上限。
+安装树打开时钟、音量和电池，启动独立 PipeWire 和 WirePlumber 虚拟声卡，插件 VM 为 0。每秒读一次，共采样 75 次，中位数是 **PSS 45.45、RSS 48.39、13 个线程**。71 次同时低于 50 和 100，跨分钟有连续 4 次 PSS 超过 50，最高 53.11，RSS 峰值 57.05。另在日历保持打开 31 秒后取 5 次中位数，PSS / RSS 为 52.84 / 57.58，关闭再等 31 秒为 50.13 / 53.52。空闲中位数不能代表全过程上限。
 
 为排除进程启动次序，另开两次客体按 AB、BA 各跑一次。此处 A 是更新前，B 是整合后。用下文的 `AILUNIA_WALLPAPER_BENCH=1` 固定顶栏和离线环境。每个状态等 31 秒，200 ms 间隔读 5 次取中位数。表中数值为 PSS / RSS，比较两次开机中排在同一位置的进程。
 
@@ -24,6 +24,8 @@
 各进程都逐像素恢复了自己的原图。新旧版比较顶栏以下的初始壁纸和日历，最大单通道差 6。最后一张条纹图在第 570–574 和 719 行有差异，超过 8 级的像素占 0.027%。用已知源图独立减半、双线性放大，排除顶部 50 行后，旧版与参考的最大误差 38，新版为 1。
 
 **同机 Calico 对照**。用 v0.1.1 Linux x86_64 发行包，确认 umbriel 驱动已就绪，关闭引导并换到相同壁纸，测得 7 线程，空闲 PSS / RSS 为 46.00 / 50.19。其默认组件与 Ailunia 不完全相同。[Calico 作者的记录](https://github.com/bintis/calico/blob/14c5b6c3e756d163adc9a0f1d78a9cf6bf6f7d09/README.zh-CN.md#L20) 来自 AMD 独显和精简的 RADV 环境。软件 Vulkan 下两个项目都没有达到 RSS 20 MiB，不能从虚拟机推算笔记本的实际下限。
+
+[线程名称计数](assets/thread-names.csv)来自各进程的 `/proc/<pid>/task`。Ailunia 空闲时有 6 个名为 `ailunia` 的线程，另有 `pool-spawner`、`gmain`、`gdbus`、`[pango] fontcon`、两个 `llvmpipe` 和一个磁盘缓存线程。Calico 有 4 个名为 `calico-shell` 的线程，另有两个 `llvmpipe` 和一个磁盘缓存线程。仅凭短名称无法将同名线程逐个归因。小分配页版启用五插件时新增 4 个 `ail-script`，全部停用后这 4 个线程都退出了。
 
 ### 分开看渲染、分配器和工作线程
 
@@ -51,11 +53,39 @@
 | 关闭面板，保留插件状态 | 5 / 10 | 17 | 56.68 | 59.56 | 48.43 |
 | 全部停用 | 0 / 0 | 13 | 49.07 | 51.90 | 42.74 |
 
-5 个插件合计 RSS 增加 7.22 MiB，平均 1.44 MiB，匿名 PSS 平均增加 0.92 MiB。单独启用农历时 RSS 增加 1.24 MiB。不能保证每插件 ≤1 MiB。关闭面板保留脚本状态，停用后没有剩余插件 VM，RSS 仍比启动时高 4.03 MiB。诊断构建中，在加载结束回收临时表，两个农历常驻入口的分配量由 2111 降至 1937 KiB。正式版先发布界面结果再回收，保留各入口的隔离、内存和执行预算。
+5 个插件合计 RSS 增加 7.22 MiB，平均 1.44 MiB，匿名 PSS 平均增加 0.92 MiB。单独启用农历时 RSS 增加 1.25 MiB（按原始 KiB 计数相减后保留两位小数）。不能保证每插件 ≤1 MiB。关闭面板保留脚本状态，停用后没有剩余插件 VM，RSS 仍比启动时高 4.03 MiB。诊断构建中，在加载结束回收临时表，两个农历常驻入口的分配量由 2111 降至 1937 KiB。正式版先发布界面结果再回收，保留各入口的隔离、内存和执行预算。
+
+### 12 月 12 日追加 · 每个插件入口的 Luau 分配
+
+比较 `b826b11`（程序 `ef9d6392`）和 [`6e435ce`](https://github.com/CrispBiscuit/Ailunia/commit/6e435ceca4b84b0238a436c89f7fa078a687e34f)（程序 `beac6308`）。两者只改了[内置 Luau 的分配页大小](../noctalia/third_party/luau/VM/src/lmem.cpp)。每个入口有自己的一组对象大小分类，即使一类只有几个对象，也会占用一页。将小类和大类的页从 16 / 32 KiB 调到 4 / 8 KiB，仍扣除原有的 24 字节分配器开销。每个入口的 VM、内存计数和限额不变。`-Dsystem_libraries=true` 使用发行版的 Luau，不含这项调整。
+
+按上一节的顺序逐一启用插件（`vm-steps`），新程序先启动。每步等 31 秒，在第五个插件启用后读取 `ailuniactl plugins stats`。**表内为虚拟机向分配器申请的 KiB，不能当作 RSS**。总数直接取自命令的汇总行，分项各自按 KiB 取整。
+
+| 插件 | VM 数 | 原分配页 | 小分配页 |
+| --- | ---: | ---: | ---: |
+| 农历 | 2 | 1921 | 899 |
+| umbriel-displays | 2 | 1249 | 413 |
+| umbriel-settings | 1 | 702 | 265 |
+| 歌词 | 2 | 1899 | 769 |
+| umbriel-companion | 2 | 988 | 328 |
+| 总计 | 9 | 6760 | 2676 |
+
+两个进程从无插件到启用五个插件，匿名 PSS 分别增加 4.55 和 2.45 MiB，RSS 分别增加 10.70 和 6.79 MiB。这组短窗口的文件 PSS 增量分别为 5.83 和 3.99 MiB。关闭第三方农历面板后仍有 10 个 VM。全部停用后两个进程都回到 0 个 VM、13 个线程。无插件、逐项启用、打开、关闭和全部停用共 9 对 1280×720 截图逐像素一致。
+
+为区分活动波动和对象占用，另一次开机先启动原程序，再启动小分配页程序（`vm-steady`）。每个进程空闲 6 秒后开始采样，再连续启用相同五个插件，等 8 秒后开始第二段。每段每秒采样一次，共 75 次，表中是各段中位数。两组无插件和启用五插件的截图也分别一致。
+
+| 内置 Luau | 无插件 PSS / RSS | 五插件 PSS / RSS | 五插件时匿名 PSS | RSS 平均增量 / 插件 |
+| --- | ---: | ---: | ---: | ---: |
+| 原分配页 | 46.01 / 48.98 | 53.68 / 57.07 | 44.88 | 1.618 |
+| 小分配页 | 45.79 / 50.15 | 50.51 / 55.08 | 41.29 | 0.986 |
+
+五个插件的 RSS 总增量由 8.09 降至 4.93 MiB。这里用各进程自己的无插件基线相减再除以五。小分配页这组无插件时的 RSS 比对照高 1.18 MiB，整体差异同时包含库页与启动顺序的影响。逐一启用时，小分配页的 RSS 增量平均仍有 1.36 MiB，不能承诺单个插件均低于 1 MiB。小分配页无插件时 PSS 低于 50 的样本为 75/75，五插件时为 2/75。五插件 PSS / RSS 峰值为 54.47 / 59.12。
+
+在 Arch SDK 中另做[六对换序计时](assets/luau-latency.csv)。每次先建 1 个预热 VM，再计时新建 12 个，加载相同的 UI 定义和 96 个标签的脚本。13 个 VM 各调用 16 次更新后完整回收。加载中位数 4213 → 4110.5 µs，208 次回调总耗时 3386 → 3512.5 µs，末次回收 300 → 372 µs。这项取舍节省了内存，增加了这组脚本的回调与回收时间。探针不测屏幕显示延迟。
 
 ### 客户端和可见响应
 
-[独立客户端](../noctalia/src/ipc/ctl_main.cpp) 复用 `ailunia msg` 的命令解析、引号处理和 IPC 传输，可直接用于快捷键。原命令保留。在同一进程交替运行 24 对 `plugins stats`，包含启动客户端和读取回复的中位数从 16.62 ms 降到 1.76 ms，约 9.5 倍。
+[独立客户端](../noctalia/src/ipc/ctl_main.cpp) 复用 `ailunia msg` 的命令解析、引号处理和 IPC 传输，可直接用于快捷键。原命令保留。对同一个 shell 主进程交替启动两种客户端，各执行 24 次 `plugins stats`。从启动客户端到读完回复的中位数从 16.62 ms 降到 1.76 ms，约 9.5 倍。
 
 另在打包版停用上述插件后，用一次冷开关预热，再做六对换序开关。取日历区域 180×230 像素，任一通道平均绝对变化超过 8 记为可见。下表含调度和抓图时间，不能外推为所有交互的提速。
 
@@ -75,7 +105,7 @@ ailuniactl plugins stats
 
 [采样脚本](../tools/idle-sample.py) 只输出计数和时间。按设备与 client ID 去重后合计 [DRM 驻留量](https://docs.kernel.org/gpu/drm-usage-stats.html)。驱动不提供该字段时留空。多个独立客户端可能共享缓冲区，合计值不能当作物理显存，也不能与 RSS 相加。Intel 笔记本的显存、主题和私有插件仍待原机确认。
 
-CSV 中 `program` 为 SHA-256 前缀或 Calico 版本。内存列按 KiB 记录，`vm_kib` 为 `plugins stats` 的分配量，空值表示未取样。`sample` 按阶段从 0 计数。响应表 `ipc-0/1` 与 `visible-0/1` 表示每对的先后顺序，`ff36779a` 是轻量客户端，`visible` 第 0 轮为单独预热。`allocator`、`audio`、`heap`、`bucket`、`sized` 是开发过程的单项对照。
+内存和交互响应 CSV 中 `program` 为 SHA-256 前缀或 Calico 版本。内存列按 KiB 记录，`vm_kib` 为 `plugins stats` 的分配量，空值表示未取样。`sample` 按阶段从 0 计数。响应表 `ipc-0/1` 与 `visible-0/1` 表示每对的先后顺序，`ff36779a` 是轻量客户端，`visible` 第 0 轮为单独预热。`allocator`、`audio`、`heap`、`bucket`、`sized` 和 `small-mmap` 是开发过程的单项对照。另一个 `luau-latency.csv` 记录各对探针在 SDK 内的顺序、微秒耗时和 KiB 分配量。
 
 ## 前期记录
 

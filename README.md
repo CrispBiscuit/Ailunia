@@ -24,12 +24,12 @@ zui 版 Noctalia：用 **zui (Zig/Vulkan)** 替换 noctalia 的 **GLES + Cairo/P
 | 首版可用 | 1.5–2 个月 |
 | 外观/动效等价 | 3–4 个月 |
 
-## 预期收益与边界
+## 预期收益与实测范围
 
 - 能拿到的：摆脱 Cairo/Pango 的整串光栅化、GLES 后端和每串一张纹理；
   换成共享字形 atlas + Vulkan 提交。实测这部分上限约 **15–20 MB**。
-- 拿不到的：24 个 Luau VM（22.3 MB）与 GPU 缓冲（约 40 MB）与渲染层无关，
-  换 zui 一点都动不到。所以到不了 calico 那个量级。
+- [早期测量](docs/04-measurements.md)的 24 个 Luau VM 合计 22.3 MB。后续在渲染层之外调整了脚本分配页和空闲线程。原机插件组合还有待复测。
+- [同机对照](docs/16-memory.md)使用 CachyOS 客体和软件 Vulkan。Ailunia 无插件、带时钟时，75 秒的主进程 PSS / RSS 中位数为 45.45 / 48.39 MiB。面板、插件和显卡驱动都会影响结果。
 
 ## 文档
 
@@ -80,5 +80,5 @@ zui 版 Noctalia：用 **zui (Zig/Vulkan)** 替换 noctalia 的 **GLES + Cairo/P
 [`HANDOVER.md`](HANDOVER.md)。
 
 从该快照继续核对的锁屏基线、纹理回归及本机验收范围见 [续接记录](HANDOFF.md)。
-日历底板、进度环崩溃、加载动画、卡片阴影和分数缩放的复现与回归结果见[桌面体验审查](docs/15-ux-audit.md)。
-空闲、日历开关及连续更换 18 张壁纸后的 PSS / RSS、可复现的测试命令与逐次采样见[内存实测](docs/16-memory.md)。
+第三方日历底板、系统监视器曲线、进度环、加载动画、阴影和分数缩放的复现与回归结果见[桌面体验审查](docs/15-ux-audit.md)。
+空闲、日历开关、连续换图、真实插件和快捷键的复现命令与逐次采样见[内存与响应实测](docs/16-memory.md)。
