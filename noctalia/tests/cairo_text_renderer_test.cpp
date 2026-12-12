@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <pango/pango.h>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,6 +52,24 @@ public:
     );
   }
 
+  // Query the installed fonts independently. Missing glyphs are rendered by
+  // Pango (including its fallback boxes), never by indexing the glyph atlas.
+  static int inkGlyphs(CairoTextRenderer& renderer, std::string_view text, float scale, float size) {
+    auto* layout = renderer.buildLayout(scale, text, size, {}, 0, 1, TextAlign::Start);
+    int count = 0;
+    for (auto* item = pango_layout_get_line_readonly(layout, 0)->runs; item; item = item->next) {
+      auto* run = static_cast<PangoGlyphItem*>(item->data);
+      for (int i = 0; i < run->glyphs->num_glyphs; ++i) {
+        PangoRectangle ink{};
+        pango_font_get_glyph_extents(run->item->analysis.font, run->glyphs->glyphs[i].glyph, &ink, nullptr);
+        count += ink.width > 0 && ink.height > 0;
+      }
+    }
+    if (pango_layout_get_unknown_glyphs_count(layout)) count = -1;
+    g_object_unref(layout);
+    return count;
+  }
+
   static void checkRuns(CairoTextRenderer& renderer) {
     CairoTextRendererTestAccess atlas;
     constexpr std::string_view label = "12:34";
@@ -76,7 +95,7 @@ public:
     TEST_CHECK(atlas.page == 2 && renderer.m_glyphRuns.size() == 1);
     renderer.setBaseDirection(true);
     TEST_CHECK(renderer.m_glyphRuns.empty());
-    TEST_CHECK(atlas.draw(renderer, "ABC العربية"));
+    TEST_CHECK(atlas.draw(renderer, "ABC العربية") == (inkGlyphs(renderer, "ABC العربية", 1, 14) >= 0));
     renderer.setBaseDirection(false);
     TEST_CHECK(renderer.m_glyphRuns.empty());
     TEST_CHECK(atlas.draw(renderer, label));
@@ -91,6 +110,15 @@ public:
     TEST_CHECK(!atlas.draw(renderer, colored, 1.0F, ink, {}, true));
     TEST_CHECK(!atlas.submitted && renderer.m_glyphRuns.size() == 1);
     TEST_CHECK(atlas.draw(renderer, colored)); // literal text uses a different key
+    TEST_CHECK(!atlas.draw(renderer, "<u>underlined</u>", 1.0F, {}, {}, true));
+    TEST_CHECK(!atlas.draw(renderer, "<s>strike</s>", 1.0F, {}, {}, true));
+    // When the font shapes the accent separately its ink must survive
+    // even with zero advance, both on first draw and on replay.
+    const auto accents = inkGlyphs(renderer, "q\u0301", 1, 14);
+    for (int pass = 0; pass < 2; ++pass) {
+      TEST_CHECK(atlas.draw(renderer, "q\u0301") == (accents >= 0));
+      if (accents >= 0) TEST_CHECK(atlas.quads.size() == static_cast<std::size_t>(accents));
+    }
     renderer.invalidateGlyphTextures();
     TEST_CHECK(renderer.m_glyphRuns.empty());
     atlas.failUpload = true;
@@ -146,14 +174,16 @@ public:
       const auto tolerance = 1.0F / targetScale;
       for (bool rtl : {false, true}) {
         renderer.setBaseDirection(rtl);
-        const auto content = rtl ? "مرحبا" : "Power";
+        const auto content = rtl ? (inkGlyphs(renderer, "مرحبا", targetScale, 16) >= 0 ? "مرحبا" : "123") : "Power";
         const auto compact = aligned(content, TextAlign::Start, 0);
         for (const auto align : {TextAlign::Start, TextAlign::Center, TextAlign::End}) {
-          const auto wide = aligned(content, align, 400);
-          const auto hit = aligned(content, align, 400);
+          // A fractional wrap width must not leave a subpixel alignment
+          // remainder in a block that Label has already positioned.
+          const auto wide = aligned(content, align, 400.75F);
+          const auto hit = aligned(content, align, 400.75F);
           TEST_CHECK(wide.size() == compact.size() && hit.size() == wide.size());
           for (std::size_t i = 0; i < compact.size(); ++i) {
-            TEST_CHECK(std::abs(compact[i].dest[0] - wide[i].dest[0]) <= tolerance);
+            TEST_CHECK(std::abs(compact[i].dest[0] - wide[i].dest[0]) < 0.001F);
             TEST_CHECK(hit[i].dest[0] == wide[i].dest[0]);
           }
         }

@@ -12,6 +12,7 @@
 #include <bit>
 #include <cairo.h>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <fontconfig/fontconfig.h>
 #include <functional>
@@ -99,12 +100,20 @@ namespace {
     }
   }
 
-  bool containsColorGlyph(PangoLayout* layout) {
+  enum class InkTarget { GlyphAtlas, AlphaMask };
+
+  bool needsGlyphFallback(PangoLayout* layout, InkTarget target) {
     for (GSList* line = pango_layout_get_lines_readonly(layout); line != nullptr; line = line->next) {
       for (GSList* run = static_cast<PangoLayoutLine*>(line->data)->runs; run != nullptr; run = run->next) {
-        const auto* glyphs = static_cast<PangoGlyphItem*>(run->data)->glyphs;
+        const auto* item = static_cast<PangoGlyphItem*>(run->data);
+        if (!item || !item->item || !item->item->analysis.font || !item->glyphs) {
+          return true;
+        }
+        const auto* glyphs = item->glyphs;
         for (int i = 0; i < glyphs->num_glyphs; ++i) {
-          if (glyphs->glyphs[i].attr.is_color) {
+          const auto& glyph = glyphs->glyphs[i];
+          if (glyph.attr.is_color
+              || (target == InkTarget::GlyphAtlas && (glyph.glyph & PANGO_GLYPH_UNKNOWN_FLAG) != 0)) {
             return true;
           }
         }
@@ -113,7 +122,7 @@ namespace {
     return false;
   }
 
-  bool containsColorAttribute(PangoLayout* layout) {
+  bool needsMarkupFallback(PangoLayout* layout, InkTarget target) {
     PangoAttrList* attrs = pango_layout_get_attributes(layout);
     if (attrs == nullptr) {
       return false;
@@ -125,6 +134,14 @@ namespace {
            {PANGO_ATTR_FOREGROUND, PANGO_ATTR_BACKGROUND, PANGO_ATTR_UNDERLINE_COLOR, PANGO_ATTR_STRIKETHROUGH_COLOR,
             PANGO_ATTR_OVERLINE_COLOR}) {
         found = found || pango_attr_iterator_get(iterator, type) != nullptr;
+      }
+      // A monochrome decorated line still fits a single tintable A8 mask.
+      if (target == InkTarget::GlyphAtlas) {
+        for (const auto type :
+             {PANGO_ATTR_UNDERLINE, PANGO_ATTR_STRIKETHROUGH, PANGO_ATTR_OVERLINE, PANGO_ATTR_FOREGROUND_ALPHA,
+              PANGO_ATTR_BACKGROUND_ALPHA, PANGO_ATTR_SHAPE}) {
+          found = found || pango_attr_iterator_get(iterator, type) != nullptr;
+        }
       }
     } while (!found && pango_attr_iterator_next(iterator));
     pango_attr_iterator_destroy(iterator);
@@ -1113,7 +1130,8 @@ CairoTextRenderer::CacheEntry* CairoTextRenderer::lookupOrRasterize(
 
   PangoLayout* layout =
       buildLayout(contentScale, text, fontSize, font, maxWidth * contentScale, maxLines, align, ellipsize, useMarkup);
-  const bool tinted = !(useMarkup && containsColorAttribute(layout)) && !containsColorGlyph(layout);
+  const bool tinted = !(useMarkup && needsMarkupFallback(layout, InkTarget::AlphaMask))
+      && !needsGlyphFallback(layout, InkTarget::AlphaMask);
   if (tinted) {
     key.colorRgba = 0U;
   }
@@ -1217,10 +1235,10 @@ bool CairoTextRenderer::drawWithGlyphAtlas(
       contentScale, text, fontSize, font, maxWidth > 0.0F ? maxWidth * contentScale : 0.0F, maxLines, align,
       ellipsize, useMarkup
   );
-  const int firstBaseline = pango_layout_get_baseline(layout);
-  // Colored glyphs and markup color spans carry per-run RGBA ink, which the
-  // single-color glyph atlas cannot represent. Let Cairo rasterize those.
-  if ((useMarkup && containsColorAttribute(layout)) || containsColorGlyph(layout)) {
+  const int firstBaselinePx = pango_layout_get_baseline(layout) / PANGO_SCALE;
+  // Pango draws fallback boxes, decorations and per-run colors itself.
+  if ((useMarkup && needsMarkupFallback(layout, InkTarget::GlyphAtlas))
+      || needsGlyphFallback(layout, InkTarget::GlyphAtlas)) {
     g_object_unref(layout);
     if (runKey) {
       rememberGlyphRun(std::move(*runKey), {});
@@ -1230,12 +1248,12 @@ bool CairoTextRenderer::drawWithGlyphAtlas(
   const float invScale = 1.0F / contentScale;
   const float pscale = 1.0F / static_cast<float>(PANGO_SCALE);
 
-  // Label positions the measured block. Pango returns ranges relative to
-  // the full wrap width. Match rasterizeLayout's integer-pixel origin and
-  // preserve the indentation of shorter lines within the block.
+  // Label positions the measured block. Match rasterizeLayout: truncate
+  // each line origin and the block origin separately, before subtraction.
+  // Otherwise a fractional wrap width can shift and soften a whole line.
   PangoRectangle logical{};
   pango_layout_get_extents(layout, nullptr, &logical);
-  const int blockLeft = logical.x / PANGO_SCALE * PANGO_SCALE;
+  const int blockLeftPx = logical.x / PANGO_SCALE;
 
   GlyphBatches batches;
   std::size_t emitted = 0;
@@ -1244,38 +1262,32 @@ bool CairoTextRenderer::drawWithGlyphAtlas(
   PangoLayoutIter* iter = pango_layout_get_iter(layout);
   do {
     PangoLayoutLine* line = pango_layout_iter_get_line_readonly(iter);
-    const int lineBaseline = pango_layout_iter_get_baseline(iter);
-    const float lineOffset = static_cast<float>(lineBaseline - firstBaseline) * pscale * invScale;
+    PangoRectangle lineLogical{};
+    pango_layout_iter_get_line_extents(iter, nullptr, &lineLogical);
+    const int baselinePx = pango_layout_iter_get_baseline(iter) / PANGO_SCALE;
+    // Runs are already in visual order. Advance in Pango units, including
+    // space and invisible glyphs, without allocating selection ranges.
+    std::int64_t pen = std::int64_t{lineLogical.x / PANGO_SCALE - blockLeftPx} * PANGO_SCALE;
     for (GSList* node = line->runs; node != nullptr; node = node->next) {
       auto* run = static_cast<PangoLayoutRun*>(node->data);
-      if (run == nullptr || run->item->analysis.font == nullptr || run->glyphs == nullptr) {
-        continue;
-      }
-
-      int* ranges = nullptr;
-      int rangeCount = 0;
-      pango_layout_line_get_x_ranges(
-          line, run->item->offset, run->item->offset + run->item->length, &ranges, &rangeCount
-      );
-      float penX = 0.0F;
-      if (rangeCount > 0) {
-        penX = static_cast<float>(std::min(ranges[0], ranges[1]) - blockLeft) * pscale * invScale;
-      }
-      g_free(ranges);
+      pen += run->start_x_offset;
+      const float lineOffset = (static_cast<float>(baselinePx - firstBaselinePx)
+                                - static_cast<float>(run->y_offset) * pscale) * invScale;
 
       cairo_scaled_font_t* scaled =
           pango_cairo_font_get_scaled_font(PANGO_CAIRO_FONT(run->item->analysis.font));
       if (scaled == nullptr) {
-        continue;
+        uploadFailed = true;
+        break;
       }
 
       for (int i = 0; i < run->glyphs->num_glyphs; ++i) {
         const PangoGlyphInfo& glyph = run->glyphs->glyphs[i];
-        const float advance = static_cast<float>(glyph.geometry.width) * pscale * invScale;
-        const float xOffset = static_cast<float>(glyph.geometry.x_offset) * pscale * invScale;
+        const float glyphX = static_cast<float>(pen + glyph.geometry.x_offset) * pscale * invScale;
         const float yOffset = static_cast<float>(glyph.geometry.y_offset) * pscale * invScale;
-        if (glyph.glyph == 0 || advance <= 0.0F) {
-          penX += advance;
+        pen += glyph.geometry.width;
+        // Combining marks can have visible ink and zero advance.
+        if (glyph.glyph == PANGO_GLYPH_EMPTY) {
           continue;
         }
 
@@ -1333,7 +1345,7 @@ bool CairoTextRenderer::drawWithGlyphAtlas(
 
         if (found->second.width > 0) {
           GlyphAtlasQuad quad{};
-          quad.dest[0] = penX + xOffset + found->second.bearingXPx * invScale;
+          quad.dest[0] = glyphX + found->second.bearingXPx * invScale;
           quad.dest[1] = lineOffset + yOffset + found->second.bearingYPx * invScale;
           quad.dest[2] = static_cast<float>(found->second.width) * invScale;
           quad.dest[3] = static_cast<float>(found->second.height) * invScale;
@@ -1344,8 +1356,8 @@ bool CairoTextRenderer::drawWithGlyphAtlas(
           batches[found->second.page].push_back(quad);
           ++emitted;
         }
-        penX += advance;
       }
+      pen += run->end_x_offset;
       if (uploadFailed) {
         break;
       }
