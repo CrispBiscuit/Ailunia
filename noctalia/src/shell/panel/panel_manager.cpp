@@ -1796,6 +1796,17 @@ void PanelManager::destroyPanel() {
   }
 }
 
+void PanelManager::activatePanelContext(std::string_view context) {
+  // Wayland configure is asynchronous. A second request may arrive before
+  // create(). Keep the geometry chosen at open, but deliver only the latest
+  // context when the controls exist (e.g. don't mark an unseen tab read).
+  if (m_sceneRoot == nullptr) {
+    m_pendingOpenContext = std::string(context);
+    return;
+  }
+  m_activePanel->onOpen(context);
+}
+
 void PanelManager::togglePanel(const std::string& panelId, PanelOpenRequest request) {
   if (m_persistentHost.hasPanel(panelId)) {
     if (m_persistentHost.isOpen(panelId)) {
@@ -1808,7 +1819,7 @@ void PanelManager::togglePanel(const std::string& panelId, PanelOpenRequest requ
   // Treat a closing panel as closed: re-clicking while it animates out reopens it immediately.
   if (isOpen() && !m_closing && m_activePanelId == panelId) {
     if (!request.context.empty() && m_activePanel != nullptr) {
-      if (m_activePanel->isContextActive(request.context)) {
+      if (isActivePanelContext(request.context)) {
         closePanel();
         return;
       }
@@ -1818,7 +1829,7 @@ void PanelManager::togglePanel(const std::string& panelId, PanelOpenRequest requ
         openPanel(panelId, request);
         return;
       }
-      m_activePanel->onOpen(request.context);
+      activatePanelContext(request.context);
       refresh();
       return;
     }
@@ -1837,8 +1848,8 @@ void PanelManager::showPanel(const std::string& panelId, PanelOpenRequest reques
   }
   // A closing panel is treated as closed, so it comes back rather than finishing its exit.
   if (isOpen() && !m_closing && m_activePanelId == panelId && m_activePanel != nullptr) {
-    if (!request.context.empty() && !m_activePanel->isContextActive(request.context)) {
-      m_activePanel->onOpen(request.context);
+    if (!request.context.empty() && !isActivePanelContext(request.context)) {
+      activatePanelContext(request.context);
     }
     refresh();
     return;
@@ -2029,7 +2040,7 @@ bool PanelManager::isActivePanelContext(std::string_view context) const noexcept
   if (!isOpen() || m_activePanel == nullptr) {
     return false;
   }
-  return m_activePanel->isContextActive(context);
+  return m_sceneRoot == nullptr ? context == m_pendingOpenContext : m_activePanel->isContextActive(context);
 }
 
 void PanelManager::refresh() {
@@ -3262,7 +3273,7 @@ void PanelManager::registerIpc(IpcService& ipc) {
 
         if (isOpen() && !m_closing && m_activePanelId == panelId) {
           if (!context.empty() && m_activePanel != nullptr) {
-            m_activePanel->onOpen(context);
+            activatePanelContext(context);
             refresh();
           }
           return "ok\n";

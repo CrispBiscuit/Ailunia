@@ -84,11 +84,13 @@ void PluginShortcut::setupScriptWatch() {
 void PluginShortcut::teardownScriptWatch() { m_scriptWatcher.stop(); }
 
 void PluginShortcut::onPanelClose() {
+  m_panelOpen = false;
   m_updateTimer.stop();
   teardownScriptWatch();
 }
 
 void PluginShortcut::onPanelOpen() {
+  m_panelOpen = true;
   if (m_runtime == nullptr) {
     return;
   }
@@ -218,7 +220,7 @@ void PluginShortcut::handleResult(const scripting::ScriptResult& result) {
       armTimer();
     }
   }
-  if (changed) {
+  if (changed && m_panelOpen) {
     // The control center polls our state each update pass; kick one.
     PanelManager::instance().refresh();
   }
@@ -226,6 +228,10 @@ void PluginShortcut::handleResult(const scripting::ScriptResult& result) {
 
 void PluginShortcut::armTimer() {
   m_updateTimer.stop();
+  // Results from an in-flight update can change the interval after onPanelClose().
+  if (!m_panelOpen) {
+    return;
+  }
   auto alive = std::weak_ptr<bool>(m_alive);
   m_updateTimer.startRepeating(std::chrono::milliseconds(m_updateIntervalMs), [this, alive] {
     auto token = alive.lock();

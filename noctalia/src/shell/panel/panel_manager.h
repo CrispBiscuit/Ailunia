@@ -188,6 +188,7 @@ private:
   void buildScene(std::uint32_t width, std::uint32_t height);
   void prepareFrame(bool needsUpdate, bool needsLayout);
   void applyPendingPanelFocus();
+  void activatePanelContext(std::string_view context);
   void destroyPanel();
   static void handleCaptureCloseFrame(void* data, wl_callback* callback, std::uint32_t time);
   // Called before the panel surface commits so outside-click dismissal is ready

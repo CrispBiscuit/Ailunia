@@ -147,6 +147,7 @@ private:
   }};
 
   void selectTab(TabId tab, bool animated = false);
+  void ensureActiveTabView(Renderer& renderer);
   void selectAdjacentVisibleTab(int direction);
   void cycleVisibleTabs(int direction);
   void wireSidebarScroll(InputArea* area);

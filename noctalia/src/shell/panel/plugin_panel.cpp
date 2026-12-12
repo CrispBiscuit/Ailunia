@@ -571,7 +571,7 @@ void PluginPanel::reloadScript() {
 
   m_runtime->reload(m_sourcePath.string(), std::move(source), makeScriptSnapshot());
   if (m_open) {
-    (void)m_runtime->enqueueCallStrings("onOpen", std::string(pendingOpenContext()), {}, makeScriptSnapshot());
+    (void)m_runtime->enqueueCallStrings("onOpen", m_openContext, {}, makeScriptSnapshot());
   }
   startTickTimer();
   kLog.info("hot reload: reloaded '{}'", name);
