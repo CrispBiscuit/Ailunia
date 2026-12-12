@@ -21,6 +21,7 @@ namespace {
   using Pixel = std::array<uint8_t, 4>;
   std::unordered_map<std::string, Pixel> atlas;
   unsigned uploads = 0;
+  bool rejectUpload = false;
   uint32_t allocatedPages = 0;
   unsigned glyphUpdates = 0;
   bool present = true;
@@ -111,6 +112,7 @@ namespace {
     renderer.drawImage(draw);
     renderer.bindDefaultFramebuffer();
     renderer.bindFramebuffer(*outer);
+    renderer.drawFullscreenTint(rgba(0, 1, 0));
     renderer.drawFullscreenTexture(inner->colorTexture(), false);
     renderer.bindDefaultFramebuffer();
     inner.reset();
@@ -119,6 +121,17 @@ namespace {
     renderer.endFrame(target);
     TEST_CHECK(atlas.size() == 2 && atlas.at(key) == red);
     atlas.erase(key); // Simulate an eviction by the shared atlas.
+    // A failed re-upload must not hide the rest of the panel or poison the next frame.
+    rejectUpload = true;
+    TEST_CHECK(renderer.beginFrame(target));
+    renderer.drawFullscreenTint(rgba(0, 0, 0));
+    renderer.drawFullscreenTexture(outer->colorTexture(), false);
+    renderer.endFrame(target);
+    TEST_CHECK(!atlas.contains(key));
+    TEST_CHECK(std::ranges::any_of(commands, [](const auto& command) {
+      return command.kind == AILUNIA_ZUI_COMMAND_BOX && command.fill.g == 1;
+    }));
+    rejectUpload = false;
     TEST_CHECK(renderer.beginFrame(target));
     renderer.drawFullscreenTexture(outer->colorTexture(), false);
     renderer.endFrame(target);
@@ -247,6 +260,7 @@ extern "C" {
   int32_t __wrap_ailunia_zui_picture_present(ailunia_zui*, const char* key) { return atlas.contains(key); }
   int32_t __wrap_ailunia_zui_picture(ailunia_zui*, const char* key, uint32_t w, uint32_t h, const uint8_t* data) {
     TEST_CHECK(w == 1 && h == 1);
+    if (rejectUpload) return AILUNIA_ZUI_ERROR_OUT_OF_MEMORY;
     std::copy_n(data, 4, atlas[key].begin());
     ++uploads;
     return AILUNIA_ZUI_OK;

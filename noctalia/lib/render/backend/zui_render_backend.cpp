@@ -1002,7 +1002,9 @@ void ZuiRenderBackend::replayLayer(const Layer& layer, const Mat3& transform, fl
     );
   }
   for (const auto& picture : layer.pictures) {
-    if (!usePicture(picture)) return;
+    // zui skips missing keys. Keep the other items visible and retry the
+    // missing picture on the next replay, even under temporary atlas pressure.
+    (void)usePicture(picture);
   }
   Mat3 world = transform;
   if (flipY) {
