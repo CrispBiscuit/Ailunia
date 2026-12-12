@@ -92,6 +92,7 @@ void ZuiSurfaceTarget::destroy() {
   if (m_handle != nullptr) {
     ailunia_zui_destroy(m_handle);
     m_handle = nullptr;
+    m_atlasGeneration = 0;
   }
   m_wlSurface = nullptr;
   m_width = 0;
@@ -125,6 +126,7 @@ bool ZuiSurfaceTarget::ensure(std::uint32_t bufferWidth, std::uint32_t bufferHei
       return false;
     }
     m_createFailedLogged = false;
+    m_atlasGeneration = ailunia_zui_atlas_generation(m_handle);
     m_width = bufferWidth;
     m_height = bufferHeight;
     m_scale = scale;
@@ -184,12 +186,8 @@ void ZuiRenderBackend::cleanup() {
   m_textures.cleanup();
   m_commands.clear();
   m_quads.clear();
-  m_glyphPages.clear();
-  m_iconMasks.clear();
-  m_iconTexels = 0;
-  m_shadowPatches.clear();
-  m_shadowTexels = 0;
   m_layers.clear();
+  resetGlyphAtlas(0);
   m_uploaded.clear();
   m_recordingLayer = 0;
   m_target = nullptr;
@@ -204,6 +202,9 @@ bool ZuiRenderBackend::makeCurrent(RenderTarget& target) {
   if (!surface->ensure(target.bufferWidth(), target.bufferHeight(), target.contentScale())) {
     return false;
   }
+  if (m_atlasGeneration != surface->atlasGeneration()) {
+    resetGlyphAtlas(surface->atlasGeneration());
+  }
   m_target = surface;
   return true;
 }
@@ -211,15 +212,10 @@ bool ZuiRenderBackend::makeCurrent(RenderTarget& target) {
 bool ZuiRenderBackend::makeCurrentNoSurface() { return true; }
 
 bool ZuiRenderBackend::beginFrame(RenderTarget& target) {
-  auto* surface = dynamic_cast<ZuiSurfaceTarget*>(target.surfaceTarget());
-  if (surface == nullptr) {
-    return false;
-  }
-  if (!surface->ensure(target.bufferWidth(), target.bufferHeight(), target.contentScale())) {
+  if (!makeCurrent(target)) {
     return false;
   }
 
-  m_target = surface;
   m_canReleaseSwapchain = target.releaseSwapchainWhenIdle();
   m_commands.clear();
   m_quads.clear();
@@ -311,11 +307,25 @@ void ZuiRenderBackend::invalidateGpuResources() {}
 
 void ZuiRenderBackend::abandonAfterGraphicsReset() noexcept {
   m_textures.abandonGpuResources();
+  resetGlyphAtlas(0);
+}
+
+void ZuiRenderBackend::resetGlyphAtlas(std::uint64_t generation) noexcept {
+  m_atlasGeneration = generation;
   m_glyphPages.clear();
   m_iconMasks.clear();
   m_iconTexels = 0;
   m_shadowPatches.clear();
   m_shadowTexels = 0;
+
+  // Glyph commands retain page coordinates. Pictures retain their source
+  // and paths retain their curves, so layers containing only those can replay.
+  for (auto it = m_layers.begin(); it != m_layers.end();) {
+    auto& layer = (it++)->second; // abandon() erases this entry.
+    if (std::ranges::any_of(layer.commands, [](const auto& cmd) { return cmd.kind == AILUNIA_ZUI_COMMAND_GLYPHS; })) {
+      layer.framebuffer->abandon();
+    }
+  }
 }
 
 std::unique_ptr<RenderSurfaceTarget> ZuiRenderBackend::createSurfaceTarget(wl_surface* surface) {
@@ -333,10 +343,12 @@ ZuiRenderBackend::createFramebuffer(std::uint32_t width, std::uint32_t height) {
   layer.texture = TextureId{0x80000000U | id};
   layer.width = static_cast<int>(width);
   layer.height = static_cast<int>(height);
-  m_layers.emplace(id, std::move(layer));
-  return std::make_unique<ZuiFramebuffer>(width, height, TextureId{0x80000000U | id}, [this, id] {
+  auto framebuffer = std::make_unique<ZuiFramebuffer>(width, height, layer.texture, [this, id] {
     destroyLayer(id);
   });
+  layer.framebuffer = framebuffer.get();
+  m_layers.emplace(id, std::move(layer));
+  return framebuffer;
 }
 
 void ZuiRenderBackend::bindFramebuffer(const RenderFramebuffer& framebuffer) {
@@ -775,6 +787,7 @@ void ZuiRenderBackend::drawCurve(const CustomDrawContext& context, const CurveDr
 
   // Path masks must fit a zui atlas page, including stroke and AA padding.
   // Splits are between adjacent cubics and independent of the scroll offset.
+  const float limit = kPageSide - 4.0F - std::max(2.0F, curve.lineWidth) * context.pixelScaleX;
   auto remaining = curve.segments;
   while (!remaining.empty()) {
     ailunia_zui_command path{};
@@ -790,15 +803,18 @@ void ZuiRenderBackend::drawCurve(const CustomDrawContext& context, const CurveDr
     float top = curve.baseline;
     while (!remaining.empty() && path.quad_count < AILUNIA_ZUI_PATH_SEGMENTS) {
       const auto& p = remaining.front();
-      if (path.quad_count && (p.x3 - left) * context.pixelScaleX > kPageSide * 0.9F) break;
+      if (path.quad_count && (p.x3 - left) * context.pixelScaleX > limit) break;
       appendQuad({{p.x0, p.y0, p.x1, p.y1}, {p.x2, p.y2, p.x3, p.y3}});
       top = std::min({top, p.y0, p.y1, p.y2, p.y3});
       ++path.quad_count;
       remaining = remaining.subspan(1);
     }
     path.fill = path.edge;
-    // Butt caps leave two partially covered pixels where adjacent masks meet.
-    if (left != curve.segments.front().x0 || !remaining.empty()) path.flags |= AILUNIA_ZUI_FLAG_ROUND_CAP;
+    // Overlapping round caps cover pinholes on opaque strokes. On translucent
+    // strokes a second source-over operation would create a bright dot.
+    if (path.edge.a >= 1.0F && (left != curve.segments.front().x0 || !remaining.empty())) {
+      path.flags |= AILUNIA_ZUI_FLAG_ROUND_CAP;
+    }
     const float plotHeight = std::max(2 * curve.baseline - context.height, 0.0001F);
     path.fill.a *= curve.fillOpacity * context.opacity * std::clamp((curve.baseline - top) / plotHeight, 0.0F, 1.0F);
     append(path);

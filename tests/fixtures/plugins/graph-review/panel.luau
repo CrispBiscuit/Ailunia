@@ -1,6 +1,6 @@
 --!nonstrict
--- Two independent signals at the network card's size. At 1.25x the
--- curve crosses the first path tile. No live interface is needed.
+-- Two independent signals in a 945 px plot at 1.25x.
+-- The original tile split crossed its right-hand peaks.
 local rx = {}
 local tx = {}
 for i = 0, 48 do

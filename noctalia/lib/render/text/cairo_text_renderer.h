@@ -259,6 +259,7 @@ private:
 
   MetricsMap m_metricsCache;
   mutable FontMetricsMap m_fontMetricsCache;
+  std::uint64_t m_glyphAtlasGeneration = 0;
   std::unordered_map<GlyphAtlasKey, GlyphAtlasEntry, GlyphAtlasKeyHash> m_glyphAtlasCache;
 
   static constexpr std::size_t kMaxCacheEntries = 512;

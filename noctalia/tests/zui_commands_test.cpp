@@ -1,6 +1,7 @@
 #include "render/backend/zui_render_backend.h"
 #include "render/render_target.h"
 #include "render/scene/ring_node.h"
+#include "render/text/cairo_text_renderer.h"
 #include "shell/render/graph_node.h"
 #include "tests/test_check.h"
 #include "viewporter-client-protocol.h"
@@ -24,6 +25,8 @@ namespace {
   unsigned uploads = 0;
   unsigned exactUploads = 0;
   bool rejectUpload = false;
+  unsigned liveCanvases = 0;
+  uint64_t atlasGeneration = 0;
   uint32_t allocatedPages = 0;
   unsigned glyphUpdates = 0;
   bool present = true;
@@ -249,6 +252,7 @@ namespace {
     graph.setCount2(0);
     graph.setCount3(0);
     ctx.width = 2200;
+    ctx.opacity = 1.0F;
     TEST_CHECK(renderer.beginFrame(target));
     graph.draw(renderer, ctx);
     renderer.endFrame(target);
@@ -260,6 +264,17 @@ namespace {
       TEST_CHECK((cmd.flags & AILUNIA_ZUI_FLAG_ROUND_CAP) != 0);
       TEST_CHECK((b.source.width - a.dest.x) * ctx.pixelScaleX < 1024);
     }
+    ctx.opacity = 0.5F;
+    TEST_CHECK(renderer.beginFrame(target));
+    graph.draw(renderer, ctx);
+    renderer.endFrame(target);
+    int pieces = 0;
+    for (const auto& cmd : commands) {
+      if (cmd.kind != AILUNIA_ZUI_COMMAND_PATH) continue;
+      ++pieces;
+      TEST_CHECK(cmd.edge.a == 0.5F && !(cmd.flags & AILUNIA_ZUI_FLAG_ROUND_CAP));
+    }
+    TEST_CHECK(pieces > 1);
     graph.setCount1(0);
     TEST_CHECK(renderer.beginFrame(target));
     graph.draw(renderer, ctx);
@@ -292,6 +307,71 @@ namespace {
     style.shadowExclusion = true;
     draw(110);
     TEST_CHECK(commands[1].kind == AILUNIA_ZUI_COMMAND_SHADOW);
+  }
+
+  void checkAtlasLifetime(ZuiRenderBackend& renderer, RenderTarget& target) {
+    auto& textures = renderer.textureManager();
+    CairoTextRenderer text;
+    text.initialize(&renderer, &textures);
+    const std::uint8_t mask[]{0, 255, 128, 255, 0, 128};
+    auto icon = textures.loadFromPixels(mask, 3, 2, TextureDataFormat::Alpha);
+    const RenderGlyphDraw draw{.texture = icon.id, .width = 3, .height = 2};
+    const RoundedRectStyle shadow{
+        .fill = rgba(0, 0, 0, 0.5F), .radius = Radii{6}, .softness = 8, .outerShadow = true,
+    };
+    const auto paint = [&] {
+      renderer.drawGlyph(draw);
+      text.draw(2, 60, 40, 1, 16, "A", 12, rgba(1, 1, 1), Mat3::identity());
+      renderer.drawRect(60, 40, 48, 32, shadow, Mat3::identity());
+    };
+    const auto updates = glyphUpdates;
+    auto masks = renderer.createFramebuffer(60, 40);
+    auto boxes = renderer.createFramebuffer(60, 40);
+    TEST_CHECK(renderer.beginFrame(target));
+    const auto generation = renderer.glyphAtlasGeneration();
+    renderer.bindFramebuffer(*masks);
+    paint();
+    renderer.bindDefaultFramebuffer();
+    renderer.bindFramebuffer(*boxes);
+    renderer.drawFullscreenTint(rgba(0, 0, 1));
+    renderer.bindDefaultFramebuffer();
+    renderer.drawFullscreenTexture(masks->colorTexture(), false);
+    renderer.endFrame(target);
+    TEST_CHECK(generation != 0 && glyphUpdates == updates + 3);
+
+    // A second surface shares the first one's atlas, even after the first closes.
+    char surface;
+    RenderTarget other;
+    const auto create = [&] {
+      other.create(reinterpret_cast<wl_surface*>(&surface), renderer);
+      other.resize(120, 80);
+      other.setContentScale(2);
+    };
+    create();
+    TEST_CHECK(renderer.makeCurrent(other));
+    target.destroy();
+    TEST_CHECK(renderer.beginFrame(other));
+    paint();
+    renderer.endFrame(other);
+    TEST_CHECK(renderer.glyphAtlasGeneration() == generation && masks->valid());
+    TEST_CHECK(glyphUpdates == updates + 3);
+
+    // Reopen the last surface. The mock reuses the handle and page numbers.
+    other.destroy();
+    TEST_CHECK(liveCanvases == 0);
+    create();
+    TEST_CHECK(renderer.beginFrame(other));
+    TEST_CHECK(renderer.glyphAtlasGeneration() != generation);
+    TEST_CHECK(!masks->valid() && !masks->colorTexture().valid() && boxes->valid());
+    renderer.drawFullscreenTexture(boxes->colorTexture(), false);
+    paint();
+    renderer.endFrame(other);
+    TEST_CHECK(allocatedPages == 1 && glyphUpdates == updates + 6);
+    TEST_CHECK(std::ranges::count(commands, AILUNIA_ZUI_COMMAND_GLYPHS, &ailunia_zui_command::kind) == 3);
+    TEST_CHECK(std::ranges::any_of(commands, [](const auto& cmd) {
+      return cmd.kind == AILUNIA_ZUI_COMMAND_BOX && cmd.fill.b == 1;
+    }));
+    textures.unload(icon);
   }
 
   void checkFractionalViewport(ZuiRenderBackend& renderer) {
@@ -359,9 +439,17 @@ extern "C" {
   }
   ailunia_zui* __wrap_ailunia_zui_create(const ailunia_zui_surface*, ailunia_zui_size, int32_t*) {
     static char canvas;
+    if (liveCanvases++ == 0) ++atlasGeneration;
     return reinterpret_cast<ailunia_zui*>(&canvas);
   }
-  void __wrap_ailunia_zui_destroy(ailunia_zui*) {}
+  void __wrap_ailunia_zui_destroy(ailunia_zui*) {
+    TEST_CHECK(liveCanvases > 0);
+    if (--liveCanvases == 0) {
+      atlas.clear();
+      allocatedPages = 0;
+    }
+  }
+  uint64_t __wrap_ailunia_zui_atlas_generation(const ailunia_zui*) { return atlasGeneration; }
   void __wrap_ailunia_zui_set_idle_release(ailunia_zui*, int allow) { releaseWhenIdle = allow != 0; }
   int32_t __wrap_ailunia_zui_picture_present(ailunia_zui*, const char* key) { return atlas.contains(key); }
   int32_t __wrap_ailunia_zui_picture(ailunia_zui*, const char* key, uint32_t w, uint32_t h, const uint8_t* data) {
@@ -382,9 +470,10 @@ extern "C" {
     *page = ++allocatedPages;
     return AILUNIA_ZUI_OK;
   }
-  void __wrap_ailunia_zui_glyph_update(ailunia_zui*, uint32_t, uint32_t x, uint32_t y, uint32_t width,
+  void __wrap_ailunia_zui_glyph_update(ailunia_zui*, uint32_t page, uint32_t x, uint32_t y, uint32_t width,
                                        uint32_t height, const uint8_t*, uint32_t) {
     ++glyphUpdates;
+    TEST_CHECK(page > 0 && page <= allocatedPages);
     TEST_CHECK(x + width <= 1024 && y + height <= 1024);
   }
   int32_t __wrap_ailunia_zui_submit(ailunia_zui*, uint64_t, const ailunia_zui_command* cmds, size_t count,
@@ -459,4 +548,5 @@ int main() {
   checkIconMasks(renderer, target);
   checkGraphs(renderer, target);
   checkFractionalViewport(renderer);
+  checkAtlasLifetime(renderer, target);
 }

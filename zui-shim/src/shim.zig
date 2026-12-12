@@ -150,9 +150,11 @@ comptime {
 const SharedAtlas = struct {
     atlas: *zui.Atlas,
     refs: u32,
+    generation: u64,
 };
 
 var shared_atlases: ?std.AutoHashMap(*anyopaque, SharedAtlas) = null;
+var last_atlas_generation: u64 = 0;
 
 fn acquireAtlas(display: *anyopaque) !*zui.Atlas {
     if (shared_atlases == null) {
@@ -165,7 +167,9 @@ fn acquireAtlas(display: *anyopaque) !*zui.Atlas {
     }
     const atlas = try zui.Atlas.openOwned(std.heap.c_allocator, display);
     errdefer atlas.close();
-    try map.put(display, .{ .atlas = atlas, .refs = 1 });
+    // The allocator can reuse both the atlas address and the first glyph page.
+    last_atlas_generation += 1;
+    try map.put(display, .{ .atlas = atlas, .refs = 1, .generation = last_atlas_generation });
     return atlas;
 }
 
@@ -296,18 +300,46 @@ fn addBox(scene: *zui.Scene, command: *const CCommand) void {
     } });
 }
 
+// zui rasterizes a path into one glyph-sized mask. Changing the raster
+// density only for this item preserves its logical bounds and existing clip.
+fn pathScale(scale: f32, sx: f32, sy: f32, width: f32, height: f32, stroke: f32) f32 {
+    const extent = @max((width + 2) * sx, height * sy) + stroke * (sx + sy) * 0.5;
+    // FreeType rounds the outline outward. zui rejects either dimension >= 1024.
+    const limit: f32 = @floatFromInt(zui.glyph_side - 4);
+    return if (extent * scale > limit) limit / extent else scale;
+}
+
 fn addPath(scene: *zui.Scene, command: *const CCommand, quads: []const CQuad) void {
     const start: usize = command.quad_offset;
     const count: usize = command.quad_count;
     if (count == 0 or count > 128 or start > quads.len or count > quads.len - start) return;
     const parts = quads[start..][0..count];
     var path: [128 + 6]zui.Command = undefined;
+    var lo = parts[0].dest.y;
+    var hi = lo;
     path[0] = .{ .move = .{ parts[0].dest.x, parts[0].dest.y } };
     for (parts, 1..) |part, i| {
         const a = part.dest;
         const b = part.source;
+        lo = @min(lo, a.height, b.y, b.height);
+        hi = @max(hi, a.height, b.y, b.height);
         path[i] = .{ .cubic = .{ .{ a.width, a.height }, .{ b.x, b.y }, .{ b.width, b.height } } };
     }
+    if (command.fill.a > 0) {
+        lo = @min(lo, command.rect.y);
+        hi = @max(hi, command.rect.y);
+    }
+    const world = if (scene.stack.last()) |group| scene.now.nodes.items[group].world else [6]f32{ 1, 0, 0, 1, 0, 0 };
+    const saved = scene.scale;
+    defer scene.scale = saved;
+    scene.scale = pathScale(
+        saved,
+        std.math.hypot(world[0], world[1]),
+        std.math.hypot(world[2], world[3]),
+        parts[count - 1].source.width - parts[0].dest.x,
+        hi - lo,
+        command.edge_width,
+    );
     if (command.fill.a > 0) {
         // Double back along the baseline to add a transparent texel at
         // each side of the fill mask. At fractional offsets the sampler
@@ -512,6 +544,13 @@ pub export fn ailunia_zui_destroy(self: ?*Handle) callconv(.c) void {
     if (handle.canvas) |canvas| canvas.close();
     releaseAtlas(display);
     std.heap.c_allocator.destroy(handle);
+}
+
+pub export fn ailunia_zui_atlas_generation(self: ?*const Handle) callconv(.c) u64 {
+    const handle = self orelse return 0;
+    const map = &(shared_atlases orelse return 0);
+    const entry = map.get(handle.surface.display) orelse return 0;
+    return entry.generation;
 }
 
 pub export fn ailunia_zui_resize(self: ?*Handle, size: CSize) callconv(.c) c_int {
@@ -815,6 +854,14 @@ test "a skipped frame retains the clear colour, while background changes and def
     try std.testing.expect(background.needsDamage(green));
     background.update(green, true, false);
     try std.testing.expect(!background.needsDamage(green));
+}
+
+test "curve masks fit high-DPI graphs without downsampling ordinary plots" {
+    try std.testing.expectEqual(@as(f32, 1.25), pathScale(1.25, 1, 1, 776, 104, 2.5));
+    const tall = pathScale(2, 1, 1, 320, 528, 3);
+    try std.testing.expect(tall > 1.9 and (528 + 3) * tall < 1024);
+    const zoomed = pathScale(1.25, 2, 1, 620, 160, 3);
+    try std.testing.expect(zoomed > 0.8 and (622 * 2 + 4.5) * zoomed < 1024);
 }
 
 test "an exact picture stays until its final output has advanced" {

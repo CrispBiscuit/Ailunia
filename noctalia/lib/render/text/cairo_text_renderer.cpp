@@ -1152,6 +1152,11 @@ bool CairoTextRenderer::drawWithGlyphAtlas(
   if (atlas == nullptr || !atlas->glyphAtlasReady()) {
     return false;
   }
+  const auto generation = atlas->glyphAtlasGeneration();
+  if (m_glyphAtlasGeneration != generation) {
+    m_glyphAtlasCache.clear();
+    m_glyphAtlasGeneration = generation;
+  }
 
   PangoLayout* layout = buildLayout(
       contentScale, text, fontSize, font, maxWidth > 0.0F ? maxWidth * contentScale : 0.0F, maxLines, align,

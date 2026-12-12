@@ -170,6 +170,10 @@ ailunia_zui* ailunia_zui_create(
 
 void ailunia_zui_destroy(ailunia_zui* self);
 
+/* Nonzero identity shared by all canvases using the same live display atlas.
+ * Recreating a canvas preserves it. Recreating the atlas changes it. */
+uint64_t ailunia_zui_atlas_generation(const ailunia_zui* self);
+
 int32_t ailunia_zui_resize(ailunia_zui* self, ailunia_zui_size size);
 
 /*

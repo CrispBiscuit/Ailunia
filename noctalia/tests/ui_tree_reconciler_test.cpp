@@ -2332,6 +2332,10 @@ int main() {
     TEST_CHECK(graph != nullptr);
     TEST_CHECK(dynamic_cast<InputArea*>(host.children().front().get()) == nullptr);
     TEST_CHECK(graph != nullptr && graph->width() == 100.0F && graph->height() == 50.0F);
+    const auto* line = findFirst<GraphNode>(*graph);
+    TEST_CHECK(line != nullptr && line->style().scroll1 == 0 && line->style().scroll2 == 0 && line->style().scroll3 == 0);
+    graph->setScroll(0.5F);
+    TEST_CHECK(line->style().scroll1 == 0.5F && line->style().scroll2 == 0.5F && line->style().scroll3 == 0.5F);
   }
 
   // Graph: onPointerMove wraps the control in a hover-only InputArea (no

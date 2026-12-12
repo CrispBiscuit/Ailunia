@@ -30,6 +30,7 @@ public:
 
   [[nodiscard]] bool ensure(std::uint32_t bufferWidth, std::uint32_t bufferHeight, float scale);
   [[nodiscard]] ailunia_zui* handle() const noexcept { return m_handle; }
+  [[nodiscard]] std::uint64_t atlasGeneration() const noexcept { return m_atlasGeneration; }
   [[nodiscard]] wl_surface* wlSurface() const noexcept { return m_wlSurface; }
   [[nodiscard]] std::uint32_t width() const noexcept { return m_width; }
   [[nodiscard]] std::uint32_t height() const noexcept { return m_height; }
@@ -38,6 +39,7 @@ public:
 private:
   wl_surface* m_wlSurface = nullptr;
   ailunia_zui* m_handle = nullptr;
+  std::uint64_t m_atlasGeneration = 0;
   std::uint32_t m_width = 0;
   std::uint32_t m_height = 0;
   float m_scale = 1.0F;
@@ -102,6 +104,7 @@ public:
 
   // GlyphAtlasBackend
   [[nodiscard]] bool glyphAtlasReady() const override;
+  [[nodiscard]] std::uint64_t glyphAtlasGeneration() const noexcept override { return m_atlasGeneration; }
   [[nodiscard]] std::optional<GlyphAtlasSpot>
   uploadGlyphBitmap(int width, int height, const std::uint8_t* rgba, int row) override;
   void drawGlyphAtlas(
@@ -120,7 +123,7 @@ private:
     std::vector<ZuiPicture> pictures;
     Color background = rgba(0.0F, 0.0F, 0.0F, 0.0F);
     float blur = 0.0F;
-    bool alive = true;
+    RenderFramebuffer* framebuffer = nullptr; // Its destruction removes this layer.
     bool recording = false;
   };
 
@@ -150,6 +153,7 @@ private:
     GlyphAtlasSpot spot;
   };
 
+  void resetGlyphAtlas(std::uint64_t generation) noexcept;
   [[nodiscard]] std::optional<GlyphAtlasSpot> uploadCoverage(int width, int height, const std::uint8_t* data);
   bool drawOuterShadow(ailunia_zui_rect body, const RoundedRectStyle& style, const Mat3& transform);
 
@@ -174,6 +178,7 @@ private:
   bool m_canReleaseSwapchain = false;
   std::vector<ailunia_zui_command> m_commands;
   std::vector<ailunia_zui_quad> m_quads;
+  std::uint64_t m_atlasGeneration = 0;
   std::vector<GlyphPage> m_glyphPages;
   std::unordered_map<std::uint32_t, IconMask> m_iconMasks;
   std::size_t m_iconTexels = 0;
