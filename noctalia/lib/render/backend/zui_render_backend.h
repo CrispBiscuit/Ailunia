@@ -129,6 +129,23 @@ private:
     int row = 0;
   };
 
+  struct ShadowShape {
+    Radii radii;
+    float blur;
+    float offsetX;
+    float offsetY;
+    float scale;
+    bool operator==(const ShadowShape&) const = default;
+  };
+
+  struct ShadowPatch {
+    ShadowShape shape;
+    GlyphAtlasSpot spot;
+  };
+
+  [[nodiscard]] std::optional<GlyphAtlasSpot> uploadCoverage(int width, int height, const std::uint8_t* data);
+  bool drawOuterShadow(ailunia_zui_rect body, const RoundedRectStyle& style, const Mat3& transform);
+
   void append(const ailunia_zui_command& command);
   [[nodiscard]] bool usePicture(const ZuiPicture& picture);
   void appendArc(float width, float height, float thickness, Color color, float start, float sweep, bool roundCap);
@@ -150,6 +167,8 @@ private:
   std::vector<ailunia_zui_command> m_commands;
   std::vector<ailunia_zui_quad> m_quads;
   std::vector<GlyphPage> m_glyphPages;
+  std::vector<ShadowPatch> m_shadowPatches;
+  std::size_t m_shadowTexels = 0;
   std::unordered_map<std::uint32_t, Layer> m_layers;
   std::unordered_map<std::string, std::weak_ptr<const ZuiTextureData>> m_uploaded;
   bool m_checkPictures = false;

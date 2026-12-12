@@ -5,11 +5,13 @@
 #include "render/scene/custom_draw_node.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <iterator>
 #include <numbers>
 #include <wayland-client.h>
 
@@ -18,6 +20,7 @@ namespace {
   constexpr Logger kLog("zui");
   constexpr Color kWhite = rgba(1.0F, 1.0F, 1.0F, 1.0F);
   constexpr float kTurn = 2.0F * std::numbers::pi_v<float>;
+  constexpr int kPageSide = 1024;
   constexpr std::uint64_t kPictureBudget = 192ULL << 20U;
   constexpr std::uint64_t kTrimIntervalNs = 5'000'000'000ULL;
 
@@ -181,6 +184,8 @@ void ZuiRenderBackend::cleanup() {
   m_commands.clear();
   m_quads.clear();
   m_glyphPages.clear();
+  m_shadowPatches.clear();
+  m_shadowTexels = 0;
   m_layers.clear();
   m_uploaded.clear();
   m_recordingLayer = 0;
@@ -301,6 +306,8 @@ void ZuiRenderBackend::invalidateGpuResources() {}
 void ZuiRenderBackend::abandonAfterGraphicsReset() noexcept {
   m_textures.abandonGpuResources();
   m_glyphPages.clear();
+  m_shadowPatches.clear();
+  m_shadowTexels = 0;
 }
 
 std::unique_ptr<RenderSurfaceTarget> ZuiRenderBackend::createSurfaceTarget(wl_surface* surface) {
@@ -492,6 +499,74 @@ void ZuiRenderBackend::setScissor(RenderScissor scissor) {
 
 void ZuiRenderBackend::disableScissor() { closeScissor(); }
 
+bool ZuiRenderBackend::drawOuterShadow(ailunia_zui_rect body, const RoundedRectStyle& style, const Mat3& transform) {
+  // The native shadow also paints under translucent content. Match the GLES
+  // cutout with eight slices of a small alpha mask, independent of panel size.
+  if (style.shadowExclusion || style.corners != CornerShapes{} || !glyphAtlasReady()) return false;
+  const auto& r = style.radius;
+  const float scale = m_target->scale();
+  const float dx = style.shadowCutoutOffsetX, dy = style.shadowCutoutOffsetY;
+  const float blur = std::max(style.softness, 0.85F);
+  const float radius = std::max({r.tl, r.tr, r.br, r.bl, 0.0F});
+  const float edge = std::ceil((radius + std::max(std::abs(dx), std::abs(dy)) + 1) * scale);
+  const float pad = std::ceil(blur * scale) + 1;
+  const float corner = edge + pad;
+  if (!(corner * 2 + 2 <= kPageSide && std::min(body.width, body.height) * scale >= 2 * edge)) return false;
+  const int side = static_cast<int>(corner * 2 + 2);
+  const ShadowShape shape{r, blur, dx, dy, scale};
+  auto patch = std::ranges::find(m_shadowPatches, shape, &ShadowPatch::shape);
+  if (patch == m_shadowPatches.end()) {
+    // Never reserve more than one page worth of texels for all shadow styles.
+    if (m_shadowTexels + side * side > kPageSide * kPageSide) return false;
+    const float half = (edge + 1) / scale;
+    const auto distance = [&](float x, float y) {
+      const float rad = x < 0 ? (y < 0 ? r.tl : r.bl) : (y < 0 ? r.tr : r.br);
+      const float u = std::abs(x) - half + rad, v = std::abs(y) - half + rad;
+      return std::hypot(std::max(u, 0.0F), std::max(v, 0.0F)) + std::min(std::max(u, v), 0.0F) - rad;
+    };
+    const auto outside = [](float d, float softness) {
+      const float t = std::clamp(0.5F + d / (2 * softness), 0.0F, 1.0F);
+      return t * t * (3 - 2 * t);
+    };
+    std::vector<std::uint8_t> mask(side * side);
+    for (int y = 0; y < side; ++y) {
+      for (int x = 0; x < side; ++x) {
+        const float u = (static_cast<float>(x) - corner - 0.5F) / scale;
+        const float v = (static_cast<float>(y) - corner - 0.5F) / scale;
+        // The caller already positions the shadow. Only the cutout moves.
+        const float alpha = (1 - outside(distance(u, v), blur)) * outside(distance(u + dx, v + dy), 0.85F);
+        mask[y * side + x] = static_cast<std::uint8_t>(std::lround(alpha * 255));
+      }
+    }
+    const auto spot = uploadCoverage(side, side, mask.data());
+    if (!spot) return false;
+    m_shadowPatches.push_back({shape, *spot});
+    patch = std::prev(m_shadowPatches.end());
+    m_shadowTexels += side * side;
+  }
+
+  const auto cuts = [&](float length) {
+    return std::array{-pad / scale, edge / scale, length - edge / scale, length + pad / scale};
+  };
+  const auto xs = cuts(body.width), ys = cuts(body.height);
+  const auto sourceX = static_cast<float>(patch->spot.x);
+  const auto sourceY = static_cast<float>(patch->spot.y);
+  const float uv[]{0, corner, corner + 2, static_cast<float>(side)};
+  GlyphAtlasQuad quads[8];
+  std::size_t count = 0;
+  for (int y = 0; y < 3; ++y) {
+    for (int x = 0; x < 3; ++x) {
+      if ((x == 1 && y == 1) || xs[x] >= xs[x + 1] || ys[y] >= ys[y + 1]) continue;
+      quads[count++] = {
+          {body.x + xs[x], body.y + ys[y], xs[x + 1] - xs[x], ys[y + 1] - ys[y]},
+          {sourceX + uv[x], sourceY + uv[y], uv[x + 1] - uv[x], uv[y + 1] - uv[y]},
+      };
+    }
+  }
+  drawGlyphAtlas(patch->spot.page, quads, count, style.fill, transform);
+  return true;
+}
+
 void ZuiRenderBackend::drawRect(
     float surfaceWidth, float surfaceHeight, float width, float height, const RoundedRectStyle& style,
     const Mat3& transform
@@ -520,6 +595,7 @@ void ZuiRenderBackend::drawRect(
   }
 
   if (style.outerShadow) {
+    if (drawOuterShadow({insetLeft, insetTop, bodyWidth, bodyHeight}, style, transform)) return;
     ailunia_zui_command shadow{};
     shadow.kind = AILUNIA_ZUI_COMMAND_SHADOW;
     shadow.tag = nextTag();
@@ -808,12 +884,21 @@ bool ZuiRenderBackend::glyphAtlasReady() const {
 
 std::optional<GlyphAtlasSpot>
 ZuiRenderBackend::uploadGlyphBitmap(int width, int height, const std::uint8_t* rgba, int row) {
-  constexpr int kPageSide = 1024;
   if (m_target == nullptr || width <= 0 || height <= 0 || width > kPageSide || height > kPageSide
       || rgba == nullptr || row < width * 4) {
     return std::nullopt;
   }
 
+  // White Cairo glyphs contain their coverage in the red channel.
+  std::vector<std::uint8_t> coverage(static_cast<std::size_t>(width) * height);
+  for (int y = 0; y < height; ++y) {
+    const auto* src = rgba + static_cast<std::size_t>(y) * row;
+    for (int x = 0; x < width; ++x) coverage[y * width + x] = src[x * 4];
+  }
+  return uploadCoverage(width, height, coverage.data());
+}
+
+std::optional<GlyphAtlasSpot> ZuiRenderBackend::uploadCoverage(int width, int height, const std::uint8_t* data) {
   GlyphPage* page = nullptr;
   for (auto& candidate : m_glyphPages) {
     if (candidate.x + width <= kPageSide && candidate.y + height <= kPageSide) {
@@ -839,20 +924,9 @@ ZuiRenderBackend::uploadGlyphBitmap(int width, int height, const std::uint8_t* r
     page = &m_glyphPages.back();
   }
 
-  // Non-colored glyph pages are single-channel coverage; Cairo's ARGB32
-  // premultiplied white glyphs carry the same coverage in the red channel.
-  std::vector<std::uint8_t> coverage(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
-  for (int y = 0; y < height; ++y) {
-    const std::uint8_t* src = rgba + static_cast<std::size_t>(y) * static_cast<std::size_t>(row);
-    std::uint8_t* dst = coverage.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(width);
-    for (int x = 0; x < width; ++x) {
-      dst[x] = src[static_cast<std::size_t>(x) * 4U];
-    }
-  }
-
   ailunia_zui_glyph_update(
       m_target->handle(), page->id, static_cast<std::uint32_t>(page->x), static_cast<std::uint32_t>(page->y),
-      static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), coverage.data(),
+      static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), data,
       static_cast<std::uint32_t>(width)
   );
 

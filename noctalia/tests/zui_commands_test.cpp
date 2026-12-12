@@ -22,6 +22,7 @@ namespace {
   std::unordered_map<std::string, Pixel> atlas;
   unsigned uploads = 0;
   uint32_t allocatedPages = 0;
+  unsigned glyphUpdates = 0;
   bool present = true;
   unsigned callbackCommits = 0;
   using Crop = std::pair<wl_fixed_t, wl_fixed_t>;
@@ -148,6 +149,33 @@ namespace {
     TEST_CHECK(atlas.empty());
   }
 
+  void checkCardShadow(ZuiRenderBackend& renderer, RenderTarget& target) {
+    const auto updates = glyphUpdates;
+    RoundedRectStyle style{
+        .fill = rgba(0, 0, 0, 0.3F), .radius = Radii{12}, .softness = 12,
+        .outerShadow = true, .shadowCutoutOffsetY = 2,
+    };
+    const auto draw = [&](float width) {
+      TEST_CHECK(renderer.beginFrame(target));
+      renderer.drawRect(120, 80, width, 60, style, Mat3::identity());
+      renderer.endFrame(target);
+    };
+    draw(72);
+    TEST_CHECK(glyphUpdates == updates + 1 && submittedQuads.size() == 8);
+    // There is no shadow quad under the centre of the card.
+    for (const auto& quad : submittedQuads) {
+      const auto& r = quad.dest;
+      TEST_CHECK(r.x >= 36 || r.x + r.width <= 36 || r.y >= 30 || r.y + r.height <= 30);
+    }
+    style.fill.a = 0.5F;
+    draw(110);
+    TEST_CHECK(glyphUpdates == updates + 1 && submittedQuads.size() == 8);
+    TEST_CHECK(commands[1].kind == AILUNIA_ZUI_COMMAND_GLYPHS && commands[1].fill.a == 0.5F);
+    style.shadowExclusion = true;
+    draw(110);
+    TEST_CHECK(commands[1].kind == AILUNIA_ZUI_COMMAND_SHADOW);
+  }
+
   void checkFractionalViewport(ZuiRenderBackend& renderer) {
     WaylandConnection connection;
     auto* registry = reinterpret_cast<wl_registry*>(proxyFor(wl_registry_interface));
@@ -231,6 +259,7 @@ extern "C" {
   }
   void __wrap_ailunia_zui_glyph_update(ailunia_zui*, uint32_t, uint32_t x, uint32_t y, uint32_t width,
                                        uint32_t height, const uint8_t*, uint32_t) {
+    ++glyphUpdates;
     TEST_CHECK(x + width <= 1024 && y + height <= 1024);
   }
   int32_t __wrap_ailunia_zui_submit(ailunia_zui*, uint64_t, const ailunia_zui_command* cmds, size_t count,
@@ -296,5 +325,6 @@ int main() {
   renderer.endFrame(target);
   checkProgress(renderer, target);
   checkPictureLifetime(renderer, target);
+  checkCardShadow(renderer, target);
   checkFractionalViewport(renderer);
 }
