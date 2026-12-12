@@ -1290,7 +1290,7 @@ if build_tests
     _ui_test_names += ['zui_texture_keys']
     zui_commands_test = executable('zui_commands_test',
       'tests/zui_commands_test.cpp',
-      dependencies: _ui_test_dep,
+      dependencies: [noctalia_core_dep, _test_identity_dep],
       override_options: ['b_ndebug=false'],
       link_args: ['-Wl,--wrap=wl_proxy_get_display,--wrap=ailunia_zui_create,--wrap=ailunia_zui_destroy',
                   '-Wl,--wrap=wl_proxy_get_version,--wrap=wl_proxy_marshal_flags',

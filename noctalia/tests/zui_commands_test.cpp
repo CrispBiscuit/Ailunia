@@ -1,6 +1,7 @@
 #include "render/backend/zui_render_backend.h"
 #include "render/render_target.h"
 #include "render/scene/ring_node.h"
+#include "shell/render/graph_node.h"
 #include "tests/test_check.h"
 #include "viewporter-client-protocol.h"
 #include "wayland/surface.h"
@@ -162,6 +163,106 @@ namespace {
     TEST_CHECK(atlas.empty());
   }
 
+  void checkIconMasks(ZuiRenderBackend& renderer, RenderTarget& target) {
+    auto& textures = renderer.textureManager();
+    const std::uint8_t mask[]{0, 255, 50, 128, 255, 0};
+    auto icon = textures.loadFromPixels(mask, 3, 2, TextureDataFormat::Alpha);
+    const auto oldPictures = uploads, oldGlyphs = glyphUpdates;
+    RenderGlyphDraw draw{.texture = icon.id, .width = 2.4F, .height = 1.6F, .opacity = 0.5F, .tinted = true};
+    TEST_CHECK(renderer.beginFrame(target));
+    draw.tint = rgba(1, 0, 0);
+    renderer.drawGlyph(draw);
+    draw.tint = rgba(0, 1, 0, 0.5F);
+    renderer.drawGlyph(draw);
+    renderer.endFrame(target);
+    TEST_CHECK(uploads == oldPictures && glyphUpdates == oldGlyphs + 1);
+    TEST_CHECK(submittedQuads.size() == 2);
+    const auto& a = submittedQuads[0];
+    const auto& b = submittedQuads[1];
+    TEST_CHECK(a.source.x == b.source.x && a.source.y == b.source.y);
+    TEST_CHECK(a.source.width == 3 && a.source.height == 2);
+    TEST_CHECK(a.dest.width == draw.width && a.dest.height == draw.height);
+    int seen = 0;
+    for (const auto& cmd : commands) {
+      if (cmd.kind != AILUNIA_ZUI_COMMAND_GLYPHS) continue;
+      if (seen == 0) TEST_CHECK(cmd.fill.r == 1 && cmd.fill.g == 0 && cmd.fill.a == 0.5F);
+      if (seen == 1) TEST_CHECK(cmd.fill.r == 0 && cmd.fill.g == 1 && cmd.fill.a == 0.25F);
+      ++seen;
+    }
+    TEST_CHECK(seen == 2);
+    const auto id = icon.id;
+    textures.unload(icon);
+    auto other = textures.loadFromPixels(mask, 3, 2, TextureDataFormat::Alpha);
+    TEST_CHECK(id == other.id && renderer.beginFrame(target));
+    renderer.drawGlyph(draw);
+    renderer.endFrame(target);
+    TEST_CHECK(glyphUpdates == oldGlyphs + 2);
+    textures.unload(other);
+  }
+
+  void checkGraphs(ZuiRenderBackend& renderer, RenderTarget& target) {
+    GraphNode graph;
+    const float first[]{0, 0, 0, 1, 0, 1};
+    const float second[]{0, 1, 1, 0, 1, 0};
+    graph.setData(renderer.textureManager(), first, 6, second, 6, first, 6);
+    graph.setCount1(5);
+    graph.setCount2(5);
+    graph.setCount3(5);
+    graph.setLineColor1(rgba(1, 0, 0));
+    graph.setLineColor2(rgba(0, 1, 0));
+    graph.setLineColor3(rgba(0, 0, 1));
+    graph.setScroll1(0.5F);
+    graph.setGraphFillOpacity(0.15F);
+    CustomDrawContext ctx{.pixelScaleX = 1.25F, .pixelScaleY = 1.25F, .opacity = 0.5F, .width = 60, .height = 40};
+    auto layer = renderer.createFramebuffer(60, 40);
+    TEST_CHECK(renderer.beginFrame(target));
+    renderer.bindFramebuffer(*layer);
+    graph.draw(renderer, ctx);
+    renderer.bindDefaultFramebuffer();
+    renderer.endFrame(target);
+    TEST_CHECK(renderer.beginFrame(target));
+    renderer.drawFullscreenTexture(layer->colorTexture(), false);
+    renderer.endFrame(target);
+
+    int paths = 0;
+    bool scrolled = false;
+    for (const auto& cmd : commands) {
+      TEST_CHECK(cmd.kind != AILUNIA_ZUI_COMMAND_PICTURE);
+      if (cmd.kind == AILUNIA_ZUI_COMMAND_PUSH && cmd.transform[4] == -15) scrolled = true;
+      if (cmd.kind != AILUNIA_ZUI_COMMAND_PATH) continue;
+      TEST_CHECK(cmd.quad_count == 3 && cmd.quad_offset == paths * 3U);
+      TEST_CHECK(cmd.edge.a == 0.5F && cmd.edge_width > 0 && cmd.fill.a > 0 && cmd.fill.a < cmd.edge.a);
+      TEST_CHECK(cmd.edge.r == (paths == 0) && cmd.edge.g == (paths == 1) && cmd.edge.b == (paths == 2));
+      ++paths;
+    }
+    TEST_CHECK(paths == 3 && scrolled && submittedQuads.size() == 9);
+    const auto& up = submittedQuads[0];
+    const auto& down = submittedQuads[3];
+    TEST_CHECK(up.dest.x == 0 && up.source.width == 30 && up.dest.y > 30 && up.source.height < 10);
+    TEST_NEAR(down.dest.y, up.source.height, 0.00001F);
+    TEST_NEAR(down.source.height, up.dest.y, 0.00001F);
+    TEST_CHECK(submittedQuads[2].source.width == 90); // one extrapolated interval
+
+    graph.setCount2(0);
+    graph.setCount3(0);
+    ctx.width = 2200;
+    TEST_CHECK(renderer.beginFrame(target));
+    graph.draw(renderer, ctx);
+    renderer.endFrame(target);
+    TEST_CHECK(submittedQuads.size() > 3);
+    for (const auto& cmd : commands) {
+      if (cmd.kind != AILUNIA_ZUI_COMMAND_PATH) continue;
+      const auto& a = submittedQuads.at(cmd.quad_offset);
+      const auto& b = submittedQuads.at(cmd.quad_offset + cmd.quad_count - 1);
+      TEST_CHECK((b.source.width - a.dest.x) * ctx.pixelScaleX < 1024);
+    }
+    graph.setCount1(0);
+    TEST_CHECK(renderer.beginFrame(target));
+    graph.draw(renderer, ctx);
+    renderer.endFrame(target);
+    TEST_CHECK(submittedQuads.empty());
+  }
+
   void checkCardShadow(ZuiRenderBackend& renderer, RenderTarget& target) {
     const auto updates = glyphUpdates;
     RoundedRectStyle style{
@@ -259,7 +360,7 @@ extern "C" {
   void __wrap_ailunia_zui_destroy(ailunia_zui*) {}
   int32_t __wrap_ailunia_zui_picture_present(ailunia_zui*, const char* key) { return atlas.contains(key); }
   int32_t __wrap_ailunia_zui_picture(ailunia_zui*, const char* key, uint32_t w, uint32_t h, const uint8_t* data) {
-    TEST_CHECK(w == 1 && h == 1);
+    TEST_CHECK((w == 1 && h == 1) || (w == 3 && h == 2));
     if (rejectUpload) return AILUNIA_ZUI_ERROR_OUT_OF_MEMORY;
     std::copy_n(data, 4, atlas[key].begin());
     ++uploads;
@@ -340,5 +441,7 @@ int main() {
   checkProgress(renderer, target);
   checkPictureLifetime(renderer, target);
   checkCardShadow(renderer, target);
+  checkIconMasks(renderer, target);
+  checkGraphs(renderer, target);
   checkFractionalViewport(renderer);
 }

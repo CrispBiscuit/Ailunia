@@ -184,6 +184,8 @@ void ZuiRenderBackend::cleanup() {
   m_commands.clear();
   m_quads.clear();
   m_glyphPages.clear();
+  m_iconMasks.clear();
+  m_iconTexels = 0;
   m_shadowPatches.clear();
   m_shadowTexels = 0;
   m_layers.clear();
@@ -271,6 +273,7 @@ void ZuiRenderBackend::endFrame(RenderTarget& target) {
 
   const bool trim = now - m_lastTrimNs >= kTrimIntervalNs;
   if (m_textures.takeReleases() || m_checkPictures || trim) {
+    std::erase_if(m_iconMasks, [](const auto& entry) { return entry.second.source.expired(); });
     // All our surfaces share this atlas. Drop obsolete revisions after submission,
     // never from a decoder thread or through a previously destroyed surface.
     std::erase_if(m_uploaded, [&](const auto& entry) {
@@ -306,6 +309,8 @@ void ZuiRenderBackend::invalidateGpuResources() {}
 void ZuiRenderBackend::abandonAfterGraphicsReset() noexcept {
   m_textures.abandonGpuResources();
   m_glyphPages.clear();
+  m_iconMasks.clear();
+  m_iconTexels = 0;
   m_shadowPatches.clear();
   m_shadowTexels = 0;
 }
@@ -742,12 +747,92 @@ void ZuiRenderBackend::drawEraseImage(const RenderImageDraw& draw) {
   popGroup();
 }
 
+void ZuiRenderBackend::drawCurve(const CustomDrawContext& context, const CurveDraw& curve) {
+  if (m_target == nullptr || curve.segments.empty() || curve.color.a <= 0 || context.opacity <= 0) return;
+
+  pushTransform(context.transform);
+  ailunia_zui_command clip{};
+  clip.kind = AILUNIA_ZUI_COMMAND_PUSH;
+  clip.transform[0] = clip.transform[3] = 1;
+  clip.opacity = 1;
+  clip.flags = AILUNIA_ZUI_FLAG_HAS_CLIP;
+  clip.clip = {0, 0, context.width, context.height};
+  append(clip);
+  pushTransform(Mat3::translation(-curve.scrollX, 0));
+
+  // Path masks must fit a zui atlas page, including stroke and AA padding.
+  // Splits are between adjacent cubics and independent of the scroll offset.
+  auto remaining = curve.segments;
+  while (!remaining.empty()) {
+    ailunia_zui_command path{};
+    path.kind = AILUNIA_ZUI_COMMAND_PATH;
+    path.tag = nextTag();
+    path.reserved = nextTag();
+    path.rect.y = curve.baseline;
+    path.edge = toAbiColor(curve.color);
+    path.edge.a *= context.opacity;
+    path.edge_width = curve.lineWidth;
+    path.quad_offset = currentQuadCount();
+    const float left = remaining.front().x0;
+    float top = curve.baseline;
+    while (!remaining.empty() && path.quad_count < AILUNIA_ZUI_PATH_SEGMENTS) {
+      const auto& p = remaining.front();
+      if (path.quad_count && (p.x3 - left) * context.pixelScaleX > kPageSide * 0.9F) break;
+      appendQuad({{p.x0, p.y0, p.x1, p.y1}, {p.x2, p.y2, p.x3, p.y3}});
+      top = std::min({top, p.y0, p.y1, p.y2, p.y3});
+      ++path.quad_count;
+      remaining = remaining.subspan(1);
+    }
+    path.fill = path.edge;
+    const float plotHeight = std::max(2 * curve.baseline - context.height, 0.0001F);
+    path.fill.a *= curve.fillOpacity * context.opacity * std::clamp((curve.baseline - top) / plotHeight, 0.0F, 1.0F);
+    append(path);
+  }
+  popGroup();
+  popGroup();
+  popGroup();
+}
+
 void ZuiRenderBackend::drawGlyph(const RenderGlyphDraw& draw) {
   if (m_target == nullptr || !draw.texture.valid()) {
     return;
   }
 
   const Color tint = draw.tinted ? draw.tint : kWhite;
+  // Sysmon and other icons change colour without changing their coverage.
+  // Use the text atlas for A8 masks, so a tint change is just a draw command.
+  if (glyphAtlasReady()) {
+    const auto icon = m_textures.picture(draw.texture, kWhite);
+    if (icon && icon->source->format == TextureDataFormat::Alpha) {
+      const auto& image = *icon->source;
+      const auto id = draw.texture.value();
+      std::optional<GlyphAtlasSpot> spot;
+      if (auto it = m_iconMasks.find(id); it != m_iconMasks.end() && it->second.source.lock() == icon->source) {
+        spot = it->second.spot;
+      } else if (image.width <= kPageSide && image.height <= kPageSide) {
+        // Recorded layers can still reference old spots after an eviction.
+        // Never overwrite them. Bound total icon coverage and fall back to
+        // ordinary pictures on a full atlas or on an unsupported format.
+        const auto area = static_cast<std::size_t>(image.width + 1) * (image.height + 1);
+        if (m_iconTexels + area <= kPageSide * kPageSide) {
+          spot = uploadCoverage(image.width, image.height, image.data.data());
+          if (spot) {
+            m_iconMasks.insert_or_assign(id, IconMask{icon->source, *spot});
+            m_iconTexels += area;
+          }
+        }
+      }
+      if (spot) {
+        const GlyphAtlasQuad quad{
+            {0, 0, draw.width, draw.height},
+            {static_cast<float>(spot->x), static_cast<float>(spot->y),
+             static_cast<float>(image.width), static_cast<float>(image.height)},
+        };
+        drawGlyphAtlas(spot->page, &quad, 1, rgba(tint.r, tint.g, tint.b, tint.a * draw.opacity), draw.transform);
+        return;
+      }
+    }
+  }
   const auto picture = m_textures.picture(draw.texture, rgba(tint.r, tint.g, tint.b));
   if (!picture.has_value() || !usePicture(*picture)) {
     return;
@@ -1043,7 +1128,7 @@ void ZuiRenderBackend::replayLayer(const Layer& layer, const Mat3& transform, fl
 
   std::uint32_t quadBase = currentQuadCount();
   for (ailunia_zui_command command : layer.commands) {
-    if (command.kind == AILUNIA_ZUI_COMMAND_GLYPHS) {
+    if (command.kind == AILUNIA_ZUI_COMMAND_GLYPHS || command.kind == AILUNIA_ZUI_COMMAND_PATH) {
       const std::uint32_t count = command.quad_count;
       const std::uint32_t start = command.quad_offset;
       for (std::uint32_t i = 0; i < count && start + i < layer.quads.size(); ++i) {

@@ -82,6 +82,13 @@ if [ "${AILUNIA_LOCK_DISABLE_SCREENCOPY:-0}" = "1" ]; then
   export NOCTALIA_LOCK_DISABLE_SCREENCOPY=1
 fi
 printf '[general]\nshow_cheatsheet = false\n\n[output.HEADLESS-1]\nfocus_at_startup = true\n' > "$run/umbriel.toml"
+if [ -n "${AILUNIA_OUTPUT_MODE:-}" ]; then
+  if [[ ! $AILUNIA_OUTPUT_MODE =~ ^[1-9][0-9]*x[1-9][0-9]*@[1-9][0-9]*(\.[0-9]+)?$ ]]; then
+    echo "expected AILUNIA_OUTPUT_MODE like 2560x1600@60" >&2
+    exit 2
+  fi
+  printf 'mode = "%s"\n' "$AILUNIA_OUTPUT_MODE" >> "$run/umbriel.toml"
+fi
 if [ -n "${AILUNIA_SCALE:-}" ]; then
   printf 'scale = %s\n' "$AILUNIA_SCALE" >> "$run/umbriel.toml"
 fi
@@ -348,6 +355,10 @@ case "${AILUNIA_SURFACE:-}" in
     ;;
   control-center-calendar)
     ipc panel-open control-center calendar
+    sleep 2
+    ;;
+  control-center-system)
+    ipc panel-open control-center system
     sleep 2
     ;;
   settings)

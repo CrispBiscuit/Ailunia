@@ -113,6 +113,7 @@ const command_pop: u32 = 2;
 const command_shadow: u32 = 3;
 const command_picture: u32 = 4;
 const command_glyphs: u32 = 5;
+const command_path: u32 = 6;
 const command_erase: u32 = 7;
 const command_arc: u32 = 8;
 
@@ -271,6 +272,41 @@ fn addBox(scene: *zui.Scene, command: *const CCommand) void {
         .fill = fill,
         .edge = edge,
     } });
+}
+
+fn addPath(scene: *zui.Scene, command: *const CCommand, quads: []const CQuad) void {
+    const start: usize = command.quad_offset;
+    const count: usize = command.quad_count;
+    if (count == 0 or count > 128 or start > quads.len or count > quads.len - start) return;
+    const parts = quads[start..][0..count];
+    var path: [128 + 4]zui.Command = undefined;
+    path[0] = .{ .move = .{ parts[0].dest.x, parts[0].dest.y } };
+    for (parts, 1..) |part, i| {
+        const a = part.dest;
+        const b = part.source;
+        path[i] = .{ .cubic = .{ .{ a.width, a.height }, .{ b.x, b.y }, .{ b.width, b.height } } };
+    }
+    if (command.fill.a > 0) {
+        path[count + 1] = .{ .line = .{ parts[count - 1].source.width, command.rect.y } };
+        path[count + 2] = .{ .line = .{ parts[0].dest.x, command.rect.y } };
+        path[count + 3] = .close;
+        var clear = toColor(command.fill);
+        clear[3] = 0;
+        const stops = [_]zui.Stop{
+            .{ .color = toColor(command.fill), .position = 0 },
+            .{ .color = clear, .position = 1 },
+        };
+        scene.item(command.reserved, .{ .path = .{
+            .commands = path[0 .. count + 4],
+            .fill = .{ .gradient = .{ .linear = .{ .angle_degrees = 180, .stops = &stops } } },
+        } });
+    }
+    if (command.edge_width > 0 and command.edge.a > 0) {
+        scene.item(command.tag, .{ .path = .{
+            .commands = path[0 .. count + 1],
+            .stroke = .{ .width = command.edge_width, .color = toColor(command.edge), .join = .round },
+        } });
+    }
 }
 
 fn addArc(scene: *zui.Scene, command: *const CCommand) void {
@@ -491,6 +527,7 @@ pub export fn ailunia_zui_submit(
                 command_box => addBox(scene, command),
                 command_shadow => addShadow(scene, command),
                 command_arc => addArc(scene, command),
+                command_path => addPath(scene, command, quad_slice),
                 command_push => addPush(scene, command),
                 command_pop => scene.pop(),
                 command_picture, command_erase => {

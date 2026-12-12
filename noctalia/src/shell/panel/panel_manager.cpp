@@ -1203,9 +1203,7 @@ void PanelManager::openPanel(const std::string& panelId, PanelOpenRequest reques
     m_panelInsetY = visualY - surfaceY;
     m_panelVisualWidth = panelWidth;
     m_panelVisualHeight = panelHeight;
-    m_attachedBackgroundOpacity = m_activePanel->inheritsBarBackgroundOpacity()
-        ? barConfig.backgroundOpacity
-        : m_activePanel->attachedBackgroundOpacityOverride();
+    m_attachedBackgroundOpacity = activeAttachedBackgroundOpacity(barConfig.backgroundOpacity);
     m_attachedContactShadow = barConfig.contactShadow;
     m_attachedRevealProgress = 0.0F;
     m_attachedRevealDirection = attached_panel::revealDirection(barPosition);
@@ -2678,6 +2676,12 @@ void PanelManager::applyAttachedDecorationStyle() {
   }
 }
 
+float PanelManager::activeAttachedBackgroundOpacity(float barOpacity) const noexcept {
+  // An attached plugin can render bare text. A fully transparent bar
+  // must not remove the panel's backing on open or on config reload.
+  return m_activePanel->inheritsBarBackgroundOpacity() ? barOpacity : shell::panel_surface::backgroundOpacity(m_config);
+}
+
 float PanelManager::activeDetachedBackgroundOpacity() const noexcept {
   if (m_activePanel != nullptr) {
     if (const auto overrideVal = m_activePanel->detachedBackgroundOpacityOverride(); overrideVal.has_value()) {
@@ -2759,9 +2763,7 @@ void PanelManager::onConfigReloaded() {
     m_layerSurface->setLayer(attachedLayer);
     m_panelLayer = attachedLayer;
   }
-  const float newOpacity = m_activePanel->inheritsBarBackgroundOpacity()
-      ? barConfig.backgroundOpacity
-      : m_activePanel->attachedBackgroundOpacityOverride();
+  const float newOpacity = activeAttachedBackgroundOpacity(barConfig.backgroundOpacity);
   if (std::abs(newOpacity - m_attachedBackgroundOpacity) < 0.001F) {
     return;
   }

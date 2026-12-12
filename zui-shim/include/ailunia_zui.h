@@ -35,7 +35,11 @@ extern "C" {
 #define AILUNIA_ZUI_COMMAND_SHADOW 3u
 #define AILUNIA_ZUI_COMMAND_PICTURE 4u
 #define AILUNIA_ZUI_COMMAND_GLYPHS 5u
+/* One connected cubic path. Each quad stores (start, control 1) in dest
+ * and (control 2, end) in source. The stroke uses edge and edge_width.
+ * Optional fill fades down to rect.y and uses reserved for its scene tag. */
 #define AILUNIA_ZUI_COMMAND_PATH 6u
+#define AILUNIA_ZUI_PATH_SEGMENTS 128u
 /* Destination-out picture: alpha coverage is removed from the target. */
 #define AILUNIA_ZUI_COMMAND_ERASE 7u
 #define AILUNIA_ZUI_COMMAND_ARC 8u

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "render/backend/curve_backend.h"
 #include "render/backend/render_backend.h"
 #include "render/backend/zui_texture_manager.h"
 #include "render/text/glyph_atlas.h"
@@ -46,7 +47,7 @@ private:
 // M1 zui backend. Rectangles, gradients, pictures and transformed glyph quads
 // go through the C ABI as one command array per frame. Offscreen framebuffers,
 // blur and custom GL programs are not supported yet; those nodes are skipped.
-class ZuiRenderBackend final : public RenderBackend, public GlyphAtlasBackend {
+class ZuiRenderBackend final : public RenderBackend, public GlyphAtlasBackend, public CurveBackend {
 public:
   ZuiRenderBackend() = default;
   ~ZuiRenderBackend() override;
@@ -83,6 +84,7 @@ public:
   void drawImage(const RenderImageDraw& draw) override;
   void drawEraseImage(const RenderImageDraw& draw) override;
   void drawGlyph(const RenderGlyphDraw& draw) override;
+  void drawCurve(const CustomDrawContext& context, const CurveDraw& curve) override;
   void drawRing(const CustomDrawContext& context, const RingStyle& style) override;
   void drawSpinner(
       float surfaceWidth, float surfaceHeight, float width, float height, const SpinnerStyle& style,
@@ -143,6 +145,11 @@ private:
     GlyphAtlasSpot spot;
   };
 
+  struct IconMask {
+    std::weak_ptr<const ZuiTextureData> source;
+    GlyphAtlasSpot spot;
+  };
+
   [[nodiscard]] std::optional<GlyphAtlasSpot> uploadCoverage(int width, int height, const std::uint8_t* data);
   bool drawOuterShadow(ailunia_zui_rect body, const RoundedRectStyle& style, const Mat3& transform);
 
@@ -167,6 +174,8 @@ private:
   std::vector<ailunia_zui_command> m_commands;
   std::vector<ailunia_zui_quad> m_quads;
   std::vector<GlyphPage> m_glyphPages;
+  std::unordered_map<std::uint32_t, IconMask> m_iconMasks;
+  std::size_t m_iconTexels = 0;
   std::vector<ShadowPatch> m_shadowPatches;
   std::size_t m_shadowTexels = 0;
   std::unordered_map<std::uint32_t, Layer> m_layers;
