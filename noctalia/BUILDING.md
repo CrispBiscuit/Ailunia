@@ -176,12 +176,14 @@ just build
 just run
 ```
 
-Unit tests are not compiled by `just build`, which targets only the Noctalia executable and its PAM helper. Build and run them explicitly with `just test` (use `just test release` to force them on for a release build). Direct Meson users can control test target generation with the `-Dtests=enabled|disabled|auto` option. Production sources compile once into an internal static library shared by the shell and test executables.
+`just build` builds the shell, the lightweight `ailuniactl` command client and the PAM helper. Build and run unit tests with `just test` (use `just test release` to force them on for a release build). Direct Meson users can control test target generation with the `-Dtests=enabled|disabled|auto` option. Production sources compile once into an internal static library shared by the shell and test executables.
 
 Meson installs the binary, the lock screen PAM helper and shipped assets using the normal prefix layout:
 
 ```text
-/usr/local/bin/noctalia
+/usr/local/bin/ailunia
+/usr/local/bin/ailuniactl
+/usr/local/bin/noctalia -> ailunia
 /usr/local/libexec/noctalia/noctalia-pam-helper
 /usr/local/share/noctalia/assets/...
 ```

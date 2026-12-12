@@ -82,12 +82,15 @@ Prefix/datadir are baked into the binary via `NOCTALIA_INSTALL_PREFIX` / `NOCTAL
 ### Installed layout
 
 ```text
-<prefix>/bin/noctalia
+<prefix>/bin/ailunia
+<prefix>/bin/ailuniactl
+<prefix>/bin/noctalia -> ailunia
 <prefix>/libexec/noctalia/noctalia-pam-helper
 <prefix>/share/noctalia/assets/...
-<prefix>/share/applications/dev.noctalia.Noctalia.desktop
-<prefix>/share/applications/dev.noctalia.Noctalia.Annotator.desktop
-<prefix>/share/icons/hicolor/scalable/apps/noctalia.svg
+<prefix>/share/applications/icu.mismiaow.ailunia.desktop
+<prefix>/share/applications/icu.mismiaow.ailunia.Annotator.desktop
+<prefix>/share/icons/hicolor/scalable/apps/icu.mismiaow.ailunia.svg
+<prefix>/share/icons/hicolor/512x512/apps/icu.mismiaow.ailunia.png
 ```
 
 The shipped `assets/` tree is **required at runtime**. Shipping only the binary breaks fonts, translations, templates, glyphs, and sounds. The lock screen also needs `noctalia-pam-helper`.

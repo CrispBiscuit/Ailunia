@@ -1140,6 +1140,15 @@ noctalia_exe = executable('ailunia',
   install: true,
 )
 
+# Hotkeys should not have to load the daemon's graphics, audio, scripting
+# and desktop stack. Reuse the same compiled CLI and wire protocol objects.
+ailunia_ctl = executable('ailuniactl',
+  sources: files('src/ipc/ctl_main.cpp'),
+  include_directories: include_directories('src'),
+  objects: noctalia_core_lib.extract_objects('src/ipc/cli.cpp', 'src/ipc/ipc_client.cpp', 'src/cli/help.cpp'),
+  install: true,
+)
+
 install_symlink('noctalia',
   install_dir: get_option('bindir'),
   pointing_to: 'ailunia',
@@ -1675,6 +1684,14 @@ if build_tests
       dbus_run_session,
       args: ['--', notification_reply_integration_exe.full_path()],
       depends: notification_reply_integration_exe,
+    )
+  endif
+
+  ipc_cli_python = find_program('python3', required: false)
+  if ipc_cli_python.found()
+    test('ipc_cli', ipc_cli_python,
+      args: [files('tests/ipc_cli_test.py'), noctalia_exe, ailunia_ctl],
+      workdir: meson.project_source_root(),
     )
   endif
 

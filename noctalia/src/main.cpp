@@ -314,7 +314,7 @@ int main(int argc, char* argv[]) {
       return noctalia::theme::runCli(argc, argv);
     }
     if (std::strcmp(argv[1], "msg") == 0) {
-      return noctalia::ipc::runCli(argc, argv);
+      return noctalia::ipc::runCli("ailunia msg", {argv + 2, static_cast<std::size_t>(argc - 2)});
     }
     if (std::strcmp(argv[1], "config") == 0) {
       return noctalia::config::runCli(argc, argv);

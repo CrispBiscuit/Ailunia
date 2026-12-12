@@ -4,7 +4,7 @@
 
 包名 / 应用 ID：`icu.mismiaow.ailunia`。
 
-命令：`ailunia`（主命令）与 `noctalia`（安装时创建的兼容符号链接，二者等价）。
+主命令是 `ailunia`，安装时也会创建兼容符号链接 `noctalia`。快捷键可用轻量客户端 `ailuniactl`，例如 `ailuniactl panel-open control-center calendar`。原有 `ailunia msg` 命令继续可用。
 
 zui 版 Noctalia：用 **zui (Zig/Vulkan)** 替换 noctalia 的 **GLES + Cairo/Pango** 渲染层，
 保留 noctalia 的全部功能、配置、插件 API 与外观，先只支持 **umbriel** 合成器。
