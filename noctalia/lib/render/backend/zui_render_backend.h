@@ -44,11 +44,17 @@ private:
   std::uint32_t m_height = 0;
   float m_scale = 1.0F;
   bool m_createFailedLogged = false;
+#ifdef AILUNIA_CPU_RENDERER
+  // A large panel can outgrow the bar's entire recording buffer. Hold
+  // that capacity only for the lifetime of the surface that requested it.
+  friend class ZuiRenderBackend;
+  std::vector<ailunia_zui_command> m_frameCommands;
+  std::vector<ailunia_zui_quad> m_frameQuads;
+#endif
 };
 
-// M1 zui backend. Rectangles, gradients, pictures and transformed glyph quads
-// go through the C ABI as one command array per frame. Offscreen framebuffers,
-// blur and custom GL programs are not supported yet; those nodes are skipped.
+// One command array per frame. Offscreen layers replay into the same stream
+// with their own transforms, clips, opacity and blur.
 class ZuiRenderBackend final : public RenderBackend, public GlyphAtlasBackend, public CurveBackend {
 public:
   ZuiRenderBackend() = default;

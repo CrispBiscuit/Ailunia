@@ -1,12 +1,14 @@
 # Ailunia 渲染实验
 
-两组实验都独立于发布构建。正常编译或安装 Ailunia 仍使用 zui 和 Vulkan。这里的 CPU 版本用于离线无头测试，缺少完整的图层模糊，不能用于日常锁屏。
+默认构建仍使用 zui 和 Vulkan。可用 `-Dcpu_renderer=true` 单独编译 [soft7](cpu/README.md)，使用同一套桌面功能、Cairo 绘制和 Wayland 共享内存。已核对[透明和毛玻璃](cpu/README.md#透明毛玻璃和锁屏)、组模糊、混合缩放、双屏和错误提交。路径图集补丁继续独立存放。
 
 ## CPU 绘制
 
+以下两版用于复现历史结果，都缺少锁屏用的组模糊。新构建请看 [Meson 选项和实测方法](cpu/README.md#构建和试用)。
+
 [实测版 soft5.cpp](cpu/soft5.cpp) 在 C ABI 边界接收现有的绘图命令。Cairo 把[形状与路径](cpu/soft5-shapes.h)和[图片与字形](cpu/soft5-images.h)画入 Wayland 共享缓冲。每次提交都重画目标表面。静止时无需连续出帧。
 
-[后续草稿 soft6.cpp](cpu/soft6.cpp) 试验缓冲区释放、待提交帧替换和图片引用计数。两份源码都用当前 SDK 的同一组应用对象文件链接成功。下表和截图只对应此前的 **soft5** 运行。soft6 还没有桌面实测结果。
+[soft6.cpp](cpu/soft6.cpp) 试验缓冲区释放、待提交帧替换和图片引用计数。后续实测空闲 RSS 中位数为 19.68 MiB，关窗后为 23.26 MiB。旧版在替换帧绘制失败后会丢失已排队的末帧。用下述链接命令加 `--lifecycle`，在空白测试会话运行 `lifecycle --failed-submit` 可复现。下表与日历截图只对应 **soft5**。
 
 | 软件 Vulkan，A2 | CPU 绘制，B2 |
 | --- | --- |
@@ -23,7 +25,7 @@ CachyOS 虚拟机，1280×720、1×，正常时钟、默认壁纸、无插件。
 
 合成器的文件映射受启动次序影响。不能从主进程 RSS 直接推算整机节省，也不能从软件 Vulkan 外推 Intel 核显的功耗。两版日历仍有少量像素差异。需要另查分数缩放、多屏、频繁重绘和第三方插件。
 
-### 单独链接 CPU 版本
+### 单独链接诊断版
 
 需要已构建的 Ailunia、Ninja、C++23、Python 3、pkg-config、Cairo 和 Wayland 客户端开发文件。按[构建说明](../../docs/08-workflow.md)启用 zui，然后从仓库根目录执行。下例假设 Meson 目录是 `noctalia/build`。
 
@@ -34,6 +36,8 @@ python3 experiments/rendering/cpu/build.py noctalia/build "$out/soft6" --variant
 ```
 
 [构建脚本](cpu/build.py)读取 Ninja 链接命令，在独立目录将 `libailunia_zui.a` 替换为选定的原型目标文件，检查原程序哈希并输出新哈希。旧的实测基准程序和原型哈希前缀分别是 `3721e39f` 和 `cda3bb14`。重新链接时应用对象文件和工具链可能改变。
+
+也可指定 `--variant soft7` 单独比较绘制层。重链接会继承原有应用对象，包括旧版启动日志、命令数组和 SVG 加载方式。实测完整 CPU 版本应重新用 Meson 配置。soft7 的详细统计需开启 `AILUNIA_CPU_TRACE=1`。
 
 可在独立测试会话里用现有脚本打开日历做冒烟检查。这里的 `zui` 选择 C ABI 入口，日志里的 `QA_SOFT first` 证明实际走了 CPU 绘制。脚本默认插件配置与上面的无插件采样不同。
 

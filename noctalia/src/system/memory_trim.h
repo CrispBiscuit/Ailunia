@@ -13,8 +13,9 @@
 // that were opened once).
 //
 // Require a non-writable mapping with no anonymous, locked or swapped pages.
-// For data, require a font, fontconfig cache or private read-only ELF segment
-// (never relocated RELRO), and present file pages in /proc/self/pagemap.
+// For data, require a font, fontconfig cache, dedicated glibc LC_COLLATE
+// table (CPU renderer), or private read-only ELF segment (never relocated
+// RELRO), and present file pages in /proc/self/pagemap.
 // Without pagemap only the existing executable-code fallback is available.
 namespace memory_trim {
 

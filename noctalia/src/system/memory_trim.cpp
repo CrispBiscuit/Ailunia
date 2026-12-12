@@ -57,7 +57,7 @@ namespace {
     std::uint64_t swapKiB = UINT64_MAX;
     std::uint64_t lockedKiB = UINT64_MAX;
     bool executable = false;
-    bool font = false;
+    bool fileData = false;
     bool heap = false;
   };
 
@@ -127,7 +127,14 @@ namespace {
 #endif
     out.executable = perms == "r-xp";
     const bool fontCache = perms == "r--s" && path.contains("/fontconfig/") && path.contains(".cache-");
-    out.font = fontCache || (perms == "r--p" && isFontFile(path));
+    out.fileData = fontCache || (perms == "r--p" && isFontFile(path));
+#if defined(AILUNIA_CPU_RENDERER) && defined(__GLIBC__)
+    // glibc may map a separate collation table for a locale. One lookup
+    // during startup can leave a whole file-backed huge page resident.
+    // Keep the locale and mapping intact. As with fonts, only clean file
+    // pages qualify below. Do not extend this to the shared locale archive.
+    if (perms == "r--p" && endsWith(path, "/LC_COLLATE")) out.fileData = true;
+#endif
     return fileBacked && (out.executable || perms == "r--p" || fontCache)
         && std::sscanf(line.c_str() + space + 5, "%lx", &out.offset) == 1;
   }
@@ -284,7 +291,7 @@ namespace memory_trim {
         return;
       }
       // The ELF loader walk below can fault in previously cold headers.
-      if (mapping.rssKiB == 0 && (mapping.offset != 0 || mapping.executable || mapping.font || pagemap < 0)) return;
+      if (mapping.rssKiB == 0 && (mapping.offset != 0 || mapping.executable || mapping.fileData || pagemap < 0)) return;
       if (pagemap < 0) {
         // Without pagemap the per-page distinction is unavailable. Executable
         // pages are still safe to drop; read-only data is not.
@@ -295,7 +302,7 @@ namespace memory_trim {
         }
         return;
       }
-      if (mapping.executable || mapping.font) {
+      if (mapping.executable || mapping.fileData) {
         reclaim.release(mapping);
       } else {
         reclaim.readOnly.push_back(mapping);
@@ -361,8 +368,18 @@ namespace memory_trim {
     const Result released = trimFilePages();
     if (released.releasedKiB > 0) {
       const auto elapsed = Clock::now() - started;
+#ifdef AILUNIA_CPU_RENDERER
+      // Keep the same debug output without bringing the general-purpose
+      // formatting machinery back into memory at the end of every trim.
+      char message[144];
+      const auto micros = std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
+      std::snprintf(message, sizeof(message), "reclaim: %" PRIu32 " mappings, %" PRIu64 " KiB returned in %lld us",
+                    released.mappings, released.releasedKiB, static_cast<long long>(micros));
+      detail::logMessage(LogLevel::Debug, "memory", message);
+#else
       kLog.debug("reclaim: {} mappings, {} KiB returned in {} us", released.mappings, released.releasedKiB,
                  std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
+#endif
     }
   }
 

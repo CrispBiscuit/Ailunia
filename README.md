@@ -6,6 +6,8 @@
 
 主命令是 `ailunia`，安装时也会创建兼容符号链接 `noctalia`。快捷键可用轻量客户端 `ailuniactl`，例如 `ailuniactl panel-open control-center calendar`。原有 `ailunia msg` 命令继续可用。
 
+**可选 CPU 绘制**　默认使用 Vulkan。用 `-Dcpu_renderer=true` 可单独构建 Cairo 与 Wayland 共享内存版本。[构建和运行方法、透明及毛玻璃实拍](experiments/rendering/cpu/README.md)。
+
 zui 版 Noctalia：用 **zui (Zig/Vulkan)** 替换 noctalia 的 **GLES + Cairo/Pango** 渲染层，
 保留 noctalia 的全部功能、配置、插件 API 与外观，先只支持 **umbriel** 合成器。
 

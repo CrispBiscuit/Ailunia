@@ -131,6 +131,10 @@ void ZuiSurfaceTarget::resize(std::uint32_t bufferWidth, std::uint32_t bufferHei
 }
 
 void ZuiSurfaceTarget::destroy() {
+#ifdef AILUNIA_CPU_RENDERER
+  decltype(m_frameCommands){}.swap(m_frameCommands);
+  decltype(m_frameQuads){}.swap(m_frameQuads);
+#endif
   if (m_handle != nullptr) {
     ailunia_zui_destroy(m_handle);
     m_handle = nullptr;
@@ -223,7 +227,11 @@ ZuiRenderBackend::~ZuiRenderBackend() { cleanup(); }
 
 void ZuiRenderBackend::initialize(GlSharedContext& shared) {
   (void)shared;
+#ifdef AILUNIA_CPU_RENDERER
+  kLog.info("renderer: zui (Cairo CPU, Wayland SHM, C ABI {})", ailunia_zui_abi_version());
+#else
   kLog.info("renderer: zui {} (Vulkan, C ABI {})", ailunia_zui_zui_version(), ailunia_zui_abi_version());
+#endif
 }
 
 void ZuiRenderBackend::cleanup() {
@@ -273,6 +281,12 @@ bool ZuiRenderBackend::beginFrame(RenderTarget& target) {
   }
 
   m_canReleaseSwapchain = target.releaseSwapchainWhenIdle();
+#ifdef AILUNIA_CPU_RENDERER
+  if (m_target->m_frameCommands.capacity()) {
+    m_commands.swap(m_target->m_frameCommands);
+    m_quads.swap(m_target->m_frameQuads);
+  }
+#endif
   m_commands.clear();
   m_quads.clear();
   m_nextTag = 1;
@@ -357,9 +371,18 @@ void ZuiRenderBackend::endFrame(RenderTarget& target) {
     );
   }
 
-  m_target = nullptr;
   m_commands.clear();
   m_quads.clear();
+#ifdef AILUNIA_CPU_RENDERER
+  // Keep small streams shared. Large scratch buffers are reused on every
+  // animation tick, then released with their owner even if the bar stays up.
+  if (m_commands.capacity() * sizeof(ailunia_zui_command)
+      + m_quads.capacity() * sizeof(ailunia_zui_quad) > 64 * 1024) {
+    m_commands.swap(m_target->m_frameCommands);
+    m_quads.swap(m_target->m_frameQuads);
+  }
+#endif
+  m_target = nullptr;
 }
 
 RenderGraphicsResetStatus ZuiRenderBackend::graphicsResetStatus() {

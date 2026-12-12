@@ -11,7 +11,8 @@ here = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("build", type=Path, help="existing noctalia build directory with zui enabled")
 parser.add_argument("output", type=Path, help="new, separate directory (must not exist)")
-parser.add_argument("--variant", choices=("soft5", "soft6"), default="soft5")
+parser.add_argument("--variant", choices=("soft5", "soft6", "soft7"), default="soft5")
+parser.add_argument("--lifecycle", action="store_true", help="also link the Wayland integration test (requires Meson tests)")
 args = parser.parse_args()
 build = args.build.resolve(strict=True)
 out = args.output.resolve()
@@ -49,11 +50,37 @@ subprocess.run(["c++", "-std=c++23", "-O3", "-DNDEBUG", "-fdata-sections",
                 "-ffunction-sections", "-Wall", "-Wextra", "-Werror", "-I" + str(header),
                 *cflags, "-c", str(source), "-o", str(obj)], cwd=build, check=True)
 link[archives[0]] = str(obj)
+if args.variant == "soft7":
+    for i, arg in enumerate(link):
+        if arg.startswith("-Wl,--section-ordering-file=") and arg.endswith("/idle-sections.ld"):
+            link[i] = "-Wl,--section-ordering-file=" + str(here / "idle.ld")
+            print(digest(here / "idle.ld"), here / "idle.ld")
 link[link.index("-o") + 1] = str(probe)
 subprocess.run([*link, "-lwayland-client", "-lcairo"], cwd=build, check=True)
+if args.lifecycle:
+    test = "surface_blur_region_test"
+    compile_row, = [r for r in commands if r["file"].endswith("/tests/" + test + ".cpp")]
+    compile_args = shlex.split(compile_row["command"])
+    for flag in ("-MF", "-MQ", "-MT"):
+        if flag in compile_args:
+            i = compile_args.index(flag)
+            del compile_args[i:i + 2]
+    compile_args = [a for a in compile_args if a not in ("-MD", "-MMD")]
+    test_obj = out / "lifecycle.o"
+    compile_args[compile_args.index("-o") + 1] = str(test_obj)
+    compile_args[compile_args.index("-c") + 1] = str(here / "lifecycle.cpp")
+    subprocess.run(compile_args, cwd=build, check=True)
+    test_link = shlex.split(output("ninja", "-t", "commands", test).splitlines()[-1])
+    for suffix, target in (("tests_" + test + ".cpp.o", test_obj), ("libailunia_zui.a", obj)):
+        i, = [i for i, arg in enumerate(test_link) if arg.endswith(suffix)]
+        test_link[i] = str(target)
+    test_link[test_link.index("-o") + 1] = str(out / "lifecycle")
+    subprocess.run([*test_link, "-lwayland-client", "-lcairo"], cwd=build, check=True)
 if digest(standard) != before or b"QA_SOFT created" not in probe.read_bytes():
     raise RuntimeError("unexpected change to baseline or missing probe marker")
 if (build / "ailuniactl").is_file():
     shutil.copy2(build / "ailuniactl", out / "ailuniactl")
 for file in (standard, probe, source, here / "soft5-shapes.h", here / "soft5-images.h"):
     print(digest(file), file)
+if args.variant == "soft7":
+    print(digest(here / "blur.h"), here / "blur.h")

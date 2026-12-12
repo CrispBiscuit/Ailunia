@@ -270,3 +270,9 @@ A、B 对应的合成器在 shell 启动之前已经相差约 89 MiB 文件 PSS�
 合成器的文件 PSS 在 A1 与 B1 间从 54.29 变成 129.54 MiB，B2 与 A2 分别为 158.66 和 158.51 MiB。主进程下降的数值不能作为整套桌面的节省。两次 CPU 原型空闲 RSS 中位数都高于 20 MiB。原型不支持图层模糊，日历局部仍有像素差异。未验证 Intel 核显、分数缩放、持续动画、真实插件负载或电池续航。
 
 [阶段汇总](assets/cpu-probe-idle.csv) · [逐点采样](assets/cpu-probe-samples.csv) · [画面](assets/cpu-probe-scenes.csv) · [时延](assets/cpu-probe-timings.csv)
+
+## 可选 CPU 后端的后续验证
+
+[soft7 的构建、实测与限制](../experiments/rendering/cpu/README.md#桌面实测)延续上面的原型。用正常时钟和壁纸测量启动后的空闲窗口、三次日历开关、1.25× 分数缩放和 12 个插件。主进程 RSS、匿名 PSS、合成器 PSS、实际可见时延与绘制用时分开记录。20 MiB 目标对应无插件的空闲基线。高分屏面板、锁屏和插件工作的峰值另计。
+
+[透明和玻璃](../experiments/rendering/cpu/README.md#透明毛玻璃和锁屏)保留合成器的背景模糊和应用内的组模糊。CPU 版还修复了软绘制缓冲忙时，后续错误命令覆盖已排队末帧的问题。使用应用同一套命令的单独 CPU 构建可以在没有 Zig 的环境中编译。默认仍使用 Vulkan。

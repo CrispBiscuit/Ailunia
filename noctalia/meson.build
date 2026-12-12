@@ -121,21 +121,33 @@ sndfile_dep = dependency('sndfile', required: true)
 # M0 only proves the ABI boundary and the build plumbing; the RenderBackend
 # replacement starts at M1. Disable with -Dzui=false to build stock noctalia.
 zui_deps = []
+if get_option('cpu_renderer') and not get_option('zui')
+  error('cpu_renderer uses the zui command stream and requires -Dzui=true')
+endif
 if get_option('zui')
-  zig = find_program('zig', required: true)
   _ailunia_root = join_paths(meson.project_source_root(), '..')
-  _zui_builder = find_program(join_paths(_ailunia_root, 'zui-shim', 'build-for-meson.sh'))
-  zui_static = custom_target(
-    'ailunia_zui',
-    output: 'libailunia_zui.a',
-    command: [_zui_builder, _ailunia_root, '@OUTPUT@'],
-    build_always_stale: true,
-  )
   configure_file(
     input: join_paths(_ailunia_root, 'zui-shim', 'include', 'ailunia_zui.h'),
     output: 'ailunia_zui.h',
     copy: true,
   )
+  if get_option('cpu_renderer')
+    add_project_arguments('-DAILUNIA_CPU_RENDERER=1', language: 'cpp')
+    _cpu_dir = _ailunia_root / 'experiments' / 'rendering' / 'cpu'
+    zui_static = static_library('ailunia_zui', _cpu_dir / 'soft7.cpp',
+      include_directories: include_directories('.'),
+      dependencies: [cairo_dep, wayland_client_dep],
+    )
+  else
+    zig = find_program('zig', required: true)
+    _zui_builder = find_program(join_paths(_ailunia_root, 'zui-shim', 'build-for-meson.sh'))
+    zui_static = custom_target(
+      'ailunia_zui',
+      output: 'libailunia_zui.a',
+      command: [_zui_builder, _ailunia_root, '@OUTPUT@'],
+      build_always_stale: true,
+    )
+  endif
   zui_deps = [declare_dependency(
     link_with: zui_static,
     compile_args: ['-DNOCTALIA_HAVE_ZUI=1'],
@@ -1136,6 +1148,9 @@ _shell_link_args = []
 _shell_link_depends = []
 if get_option('buildtype') == 'release' and not sanitize and cpp.get_linker_id() == 'ld.bfd'
   _idle_sections = 'src/app/idle-sections.ld'
+  if get_option('cpu_renderer')
+    _idle_sections = '../experiments/rendering/cpu/idle.ld'
+  endif
   _idle_order = '-Wl,--section-ordering-file=' + (meson.current_source_dir() / _idle_sections)
   if cpp.has_link_argument(_idle_order)
     _shell_link_args += [_idle_order]
@@ -1322,6 +1337,15 @@ if build_tests
                   '-Wl,--wrap=ailunia_zui_glyph_page,--wrap=ailunia_zui_glyph_update'],
     )
     test('zui_commands', zui_commands_test)
+    if get_option('cpu_renderer')
+      cpu_blur_test = executable('cpu_blur_test', _cpu_dir / 'blur_test.cpp',
+        include_directories: include_directories('.'), dependencies: [cairo_dep])
+      test('cpu_blur', cpu_blur_test)
+      # A dedicated, otherwise empty compositor is required for this test.
+      executable('cpu_lifecycle', _cpu_dir / 'lifecycle.cpp',
+        dependencies: [noctalia_core_dep, _test_identity_dep],
+        override_options: ['b_ndebug=false'])
+    endif
   endif
 
   _cpp_test_names = [

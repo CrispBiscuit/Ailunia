@@ -16,6 +16,8 @@ Ailunia/
 
 ## 构建
 
+以下为默认 Vulkan 流程。需要试用 CPU 绘制时，使用独立构建目录并打开 `-Dcpu_renderer=true`，详见[构建、复测和切回默认版](../experiments/rendering/cpu/README.md)。两种构建都使用 zui 的命令接口，CPU 版无需构建 Zig 库。
+
 ```sh
 # 1) zui 封装（Zig）
 cd zui-shim && zig build --release=fast

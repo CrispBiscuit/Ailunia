@@ -197,6 +197,13 @@ fi
 plugins_enabled='["local/liuguang"]'
 desktop_widgets_enabled=false
 case "${AILUNIA_SURFACE:-}" in
+  cpu-meter)
+    plugins_enabled='[]'
+    if [[ $bar_center != '["clock"]' || $bar_end != '["volume", "battery"]' ]]; then
+      echo "cpu-meter requires the live clock and the normal bar" >&2
+      exit 2
+    fi
+    ;;
   control-center-reopen)
     # Make the panel the only zui surface. Removing [bar.main] entirely
     # would let the shell create a default bar and keep its atlas alive.
@@ -375,6 +382,15 @@ if [ -z "$display" ]; then
   exit 1
 fi
 echo "display: $display"
+if [ "${AILUNIA_SURFACE:-}" = cpu-meter ]; then
+  export UMBRIEL_SOCKET="$run/umbriel-$(basename "$display").sock" XDG_CURRENT_DESKTOP=umbriel
+  for _ in {1..80}; do
+    [ ! -S "$UMBRIEL_SOCKET" ] || break
+    kill -0 "$umbriel_pid"
+    sleep 0.05
+  done
+  [ -S "$UMBRIEL_SOCKET" ] && [ -O "$UMBRIEL_SOCKET" ] || exit 1
+fi
 
 mkdir -p "$run/share/dbus-1/services"
 cat > "$run/share/dbus-1/services/org.freedesktop.secrets.service" <<'EOF'
@@ -570,6 +586,15 @@ if [ "${AILUNIA_SURFACE:-}" = desktop-editor ]; then
 fi
 if [ "$mask_fixture" = 1 ]; then
   python3 "$root/tools/check-desktop-frame.py" mask "$run/shot.png"
+fi
+
+if [ "${AILUNIA_SURFACE:-}" = cpu-meter ]; then
+  send_msg plugins stats >"$run/plugins.txt"
+  grep -Fxq '(no plugin VMs)' "$run/plugins.txt"
+  XDG_CONFIG_HOME="$config_home" XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$run/cache" \
+    XDG_DATA_HOME="$run/data" WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" \
+    python3 -B "$root/experiments/rendering/cpu/soft5-meter.py" --launcher "$app_pid" "$run" "$bin" \
+    >"$run/actions.log"
 fi
 
 if [[ ${AILUNIA_WALLPAPER_BENCH:-0} == 1 || ${AILUNIA_WALLPAPER_BENCH:-0} == edges ]]; then
