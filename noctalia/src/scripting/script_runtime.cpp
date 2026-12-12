@@ -756,7 +756,11 @@ namespace scripting {
         }
 
         if (result.has_value()) {
+          const bool loaded = result->ok
+              && (event.kind == ScriptEventKind::Load || event.kind == ScriptEventKind::Reload);
           postResult(std::move(*result));
+          // Publish first. Only this worker may use the VM until drain returns.
+          if (loaded && host) host->collectAfterLoad();
         }
       }
     }

@@ -280,6 +280,7 @@ public:
 
   // Bytes currently allocated by this VM (tracked by the custom allocator).
   std::size_t memoryUsedBytes() const noexcept { return m_memUsed.load(std::memory_order_relaxed); }
+  void collectAfterLoad();
 
   // Diagnostics: one row per live plugin VM. Aggregate by pluginId to compare the
   // current per-entry VM layout with a shared per-plugin VM layout.

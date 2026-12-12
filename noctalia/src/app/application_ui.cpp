@@ -502,6 +502,9 @@ void Application::initInputDispatch() {
     if (m_lockScreen.isActive()) {
       m_lockScreen.onLockKeysChanged();
     }
+    if constexpr (kLockKeysEnabled) {
+      if (lockKeysConsumersEnabled(m_configService.config())) m_lockKeysService.onWaylandStateChanged();
+    }
   });
   m_wayland.setKeyboardModifiersCallback([this](std::uint32_t modifiers) {
     m_windowSwitcher.onKeyboardModifiers(modifiers);

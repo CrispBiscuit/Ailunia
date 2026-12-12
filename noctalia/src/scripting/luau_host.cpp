@@ -4398,6 +4398,14 @@ bool LuauHost::loadString(std::string_view chunkName, std::string_view source) {
 
 bool LuauHost::run() { return callWithBudget("chunk", 0, 0, std::chrono::milliseconds(100)); }
 
+void LuauHost::collectAfterLoad() {
+  // Entry chunks and the first update can leave temporary tables in a VM
+  // that won't run again for hours. Respect an explicitly paused collector.
+  if (lua_gc(m_thread, LUA_GCISRUNNING, 0)) {
+    lua_gc(m_thread, LUA_GCCOLLECT, 0);
+  }
+}
+
 bool LuauHost::pushCallback(const char* name) {
   if (!std::string_view(name).starts_with(scripting::kUiHandlerPrefix)) {
     lua_getglobal(m_thread, name);

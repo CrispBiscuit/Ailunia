@@ -1385,6 +1385,7 @@ if build_tests
     'location_service',
     'lockscreen_session_actions',
     'math_provider',
+    'demand_queue',
     'monitor_selector',
     'network_display',
     'network_manager_security',
@@ -1535,6 +1536,14 @@ if build_tests
     override_options: ['b_ndebug=false'],
   )
   test('brightness_service', brightness_service_exe, timeout: 60)
+
+  sound_player_test = executable('sound_player_test',
+    'tests/sound_player_test.cpp',
+    dependencies: noctalia_core_dep,
+    link_args: ['-Wl,--wrap=pw_thread_loop_new'],
+    override_options: ['b_ndebug=false'],
+  )
+  test('sound_player', sound_player_test)
 
   upower_integration_exe = executable('upower_charge_limit_integration_test',
     sources: files('tests/upower_charge_limit_integration_test.cpp'),
