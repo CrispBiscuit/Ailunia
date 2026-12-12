@@ -45,6 +45,7 @@ extern "C" {
 #define AILUNIA_ZUI_FLAG_HAS_EDGE 2u
 #define AILUNIA_ZUI_FLAG_FLIP_Y 4u
 #define AILUNIA_ZUI_FLAG_ROUND_CAP 8u
+#define AILUNIA_ZUI_FLAG_HAS_TONE 16u
 
 /* Fill kinds for BOX. */
 #define AILUNIA_ZUI_FILL_SOLID 0u
@@ -144,6 +145,7 @@ typedef struct ailunia_zui_command {
   union {
     float stop_position[4];
     float arc_angles[2]; /* ARC: start and positive sweep in radians, starting at the right */
+    float tone[2]; /* PICTURE with HAS_TONE: saturation, brightness */
   };
   ailunia_zui_color stop_color[4];
   uint32_t fit; /* PICTURE: FILL/COVER/CONTAIN */

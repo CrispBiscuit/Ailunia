@@ -142,29 +142,32 @@ bool ZuiSurfaceTarget::ensure(std::uint32_t bufferWidth, std::uint32_t bufferHei
   return true;
 }
 
-bool ZuiSurfaceTarget::ensureUploaded(const ZuiPicture& picture) {
-  if (m_handle == nullptr || picture.key.empty() || picture.width <= 0 || picture.height <= 0
-      || picture.pixels == nullptr) {
-    return false;
-  }
-  if (ailunia_zui_picture_present(m_handle, picture.key.c_str()) == 1) {
+// ── ZuiRenderBackend ────────────────────────────────────────────────────────
+
+bool ZuiRenderBackend::usePicture(const ZuiPicture& picture) {
+  if (Layer* layer = currentLayer()) {
+    // Capture the revision, not the mutable slot. A nested replay copies this
+    // reference to its parent and can repopulate the atlas after a trim.
+    layer->pictures.push_back(picture);
     return true;
   }
+  auto* handle = m_target->handle();
+  if (ailunia_zui_picture_present(handle, picture.key.c_str()) == 1) return true;
+
   std::vector<std::uint8_t> scratch;
-  const auto* rgba = picture.rgba(scratch);
-  if (!rgba) return false;
+  const auto* pixels = picture.rgbaPixels(scratch);
+  if (!pixels) return false;
   const int status = ailunia_zui_picture(
-      m_handle, picture.key.c_str(), static_cast<std::uint32_t>(picture.width),
-      static_cast<std::uint32_t>(picture.height), rgba
+      handle, picture.key.c_str(), static_cast<std::uint32_t>(picture.source->width),
+      static_cast<std::uint32_t>(picture.source->height), pixels
   );
   if (status != AILUNIA_ZUI_OK) {
     kLog.warn("zui: picture upload failed for {} (status {})", picture.key, status);
     return false;
   }
+  m_uploaded.insert_or_assign(picture.key, picture.source);
   return true;
 }
-
-// ── ZuiRenderBackend ────────────────────────────────────────────────────────
 
 ZuiRenderBackend::~ZuiRenderBackend() { cleanup(); }
 
@@ -179,6 +182,7 @@ void ZuiRenderBackend::cleanup() {
   m_quads.clear();
   m_glyphPages.clear();
   m_layers.clear();
+  m_uploaded.clear();
   m_recordingLayer = 0;
   m_target = nullptr;
   m_scissorOpen = false;
@@ -260,7 +264,18 @@ void ZuiRenderBackend::endFrame(RenderTarget& target) {
     wl_surface_commit(m_target->wlSurface());
   }
 
-  if (now - m_lastTrimNs >= kTrimIntervalNs) {
+  const bool trim = now - m_lastTrimNs >= kTrimIntervalNs;
+  if (m_textures.takeReleases() || m_checkPictures || trim) {
+    // All our surfaces share this atlas. Drop obsolete revisions after submission,
+    // never from a decoder thread or through a previously destroyed surface.
+    std::erase_if(m_uploaded, [&](const auto& entry) {
+      if (!entry.second.expired()) return false;
+      ailunia_zui_picture_drop(m_target->handle(), entry.first.c_str());
+      return true;
+    });
+    m_checkPictures = false;
+  }
+  if (trim) {
     m_lastTrimNs = now;
     ailunia_zui_memory memory{};
     ailunia_zui_picture_trim(m_target->handle(), kPictureBudget);
@@ -324,6 +339,8 @@ void ZuiRenderBackend::bindFramebuffer(const RenderFramebuffer& framebuffer) {
   if (!layer.recording) {
     layer.commands.clear();
     layer.quads.clear();
+    m_checkPictures |= !layer.pictures.empty();
+    layer.pictures.clear();
     layer.background = rgba(0.0F, 0.0F, 0.0F, 0.0F);
     layer.blur = 0.0F;
     layer.recording = true;
@@ -383,6 +400,7 @@ void ZuiRenderBackend::destroyLayer(std::uint32_t id) {
     m_recordingLayer = 0;
   }
   m_layers.erase(id);
+  m_checkPictures = true;
 }
 
 void ZuiRenderBackend::append(const ailunia_zui_command& command) {
@@ -568,8 +586,15 @@ void ZuiRenderBackend::drawImage(const RenderImageDraw& draw) {
     return;
   }
 
-  const auto picture = m_textures.picture(draw.texture, draw.tint);
-  if (!picture.has_value() || !m_target->ensureUploaded(*picture)) {
+  // Neutral fades and desaturation are GPU group properties. They need just
+  // one atlas key across the animation. For coloured tints, apply saturation
+  // before multiplication, in the same order as the GLES image shader.
+  const auto mode = !draw.monochromeTint ? ZuiTint::Multiply
+      : (draw.alphaMaskTint ? ZuiTint::AlphaMask : ZuiTint::LuminanceMask);
+  const bool neutral = !draw.monochromeTint && draw.tint.r == draw.tint.g && draw.tint.g == draw.tint.b;
+  const auto tint = neutral ? kWhite : rgba(draw.tint.r, draw.tint.g, draw.tint.b);
+  const auto picture = m_textures.picture(draw.texture, tint, mode, neutral || draw.monochromeTint ? 1 : draw.saturation);
+  if (!picture.has_value() || !usePicture(*picture)) {
     if (traceLayers() && m_recordingLayer != 0) {
       kLog.info("layer drawImage picture missing tex={}", draw.texture.value());
     }
@@ -583,7 +608,12 @@ void ZuiRenderBackend::drawImage(const RenderImageDraw& draw) {
   command.tag = nextTag();
   command.rect = ailunia_zui_rect{0.0F, 0.0F, draw.width, draw.height};
   command.radii = ailunia_zui_radii{draw.radius, draw.radius, draw.radius, draw.radius};
-  command.opacity = draw.opacity;
+  command.opacity = draw.opacity * draw.tint.a;
+  if (neutral && (draw.saturation != 1 || draw.tint.r != 1)) {
+    command.flags |= AILUNIA_ZUI_FLAG_HAS_TONE;
+    command.tone[0] = draw.saturation;
+    command.tone[1] = draw.tint.r;
+  }
   command.fit = draw.fitMode == RenderImageFitMode::Cover
       ? AILUNIA_ZUI_FIT_COVER
       : (draw.fitMode == RenderImageFitMode::Contain ? AILUNIA_ZUI_FIT_CONTAIN : AILUNIA_ZUI_FIT_FILL);
@@ -596,7 +626,7 @@ void ZuiRenderBackend::drawImage(const RenderImageDraw& draw) {
     border.tag = nextTag();
     border.rect = command.rect;
     border.radii = command.radii;
-    border.opacity = 1.0F;
+    border.opacity = draw.opacity;
     border.flags = AILUNIA_ZUI_FLAG_HAS_EDGE;
     border.edge = toAbiColor(draw.borderColor);
     border.edge_width = draw.borderWidth;
@@ -615,7 +645,7 @@ void ZuiRenderBackend::drawEraseImage(const RenderImageDraw& draw) {
     return;
   }
   const auto picture = m_textures.picture(draw.texture, draw.tint);
-  if (!picture.has_value() || !m_target->ensureUploaded(*picture)) {
+  if (!picture.has_value() || !usePicture(*picture)) {
     return;
   }
 
@@ -642,8 +672,8 @@ void ZuiRenderBackend::drawGlyph(const RenderGlyphDraw& draw) {
   }
 
   const Color tint = draw.tinted ? draw.tint : kWhite;
-  const auto picture = m_textures.picture(draw.texture, tint);
-  if (!picture.has_value() || !m_target->ensureUploaded(*picture)) {
+  const auto picture = m_textures.picture(draw.texture, rgba(tint.r, tint.g, tint.b));
+  if (!picture.has_value() || !usePicture(*picture)) {
     return;
   }
 
@@ -652,7 +682,7 @@ void ZuiRenderBackend::drawGlyph(const RenderGlyphDraw& draw) {
   command.kind = AILUNIA_ZUI_COMMAND_PICTURE;
   command.tag = nextTag();
   command.rect = ailunia_zui_rect{0.0F, 0.0F, draw.width, draw.height};
-  command.opacity = draw.opacity;
+  command.opacity = draw.opacity * tint.a;
   command.fit = AILUNIA_ZUI_FIT_FILL;
   copyKey(command.key, sizeof(command.key), picture->key);
   append(command);
@@ -726,7 +756,7 @@ void ZuiRenderBackend::drawFullscreenTexture(TextureId texture, bool flipY) {
     return;
   }
   const auto picture = m_textures.picture(texture, kWhite);
-  if (!picture.has_value() || !m_target->ensureUploaded(*picture)) {
+  if (!picture.has_value() || !usePicture(*picture)) {
     return;
   }
 
@@ -896,6 +926,9 @@ void ZuiRenderBackend::replayLayer(const Layer& layer, const Mat3& transform, fl
         "layer {} replay commands={} quads={} blur={:.1F} alpha={:.2F}", layer.id, layer.commands.size(),
         layer.quads.size(), layer.blur, alpha
     );
+  }
+  for (const auto& picture : layer.pictures) {
+    if (!usePicture(picture)) return;
   }
   Mat3 world = transform;
   if (flipY) {

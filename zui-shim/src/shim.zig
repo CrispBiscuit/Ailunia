@@ -97,7 +97,7 @@ const CCommand = extern struct {
     fill_kind: u32,
     stop_count: u32,
     gradient_angle: f32,
-    positions: extern union { stop: [4]f32, arc: [2]f32 },
+    positions: extern union { stop: [4]f32, arc: [2]f32, tone: [2]f32 },
     stop_color: [4]CColor,
     fit: u32,
     key: [40]u8,
@@ -120,6 +120,7 @@ const flag_has_clip: u32 = 1;
 const flag_has_edge: u32 = 2;
 const flag_flip_y: u32 = 4;
 const flag_round_cap: u32 = 8;
+const flag_has_tone: u32 = 16;
 // Alpha glyph page tag (bit 31 is zui's colored-page flag).
 const alpha_page: u32 = 1 << 30;
 
@@ -307,6 +308,8 @@ fn addPicture(scene: *zui.Scene, command: *const CCommand, erase: bool) void {
         2 => .contain,
         else => .fill,
     };
+    const toned = command.flags & flag_has_tone != 0;
+    if (toned) scene.push(0, .{ .tone = command.positions.tone });
     scene.item(command.tag, .{ .picture = .{
         .key = key,
         .rect = toRect(command.rect),
@@ -316,6 +319,7 @@ fn addPicture(scene: *zui.Scene, command: *const CCommand, erase: bool) void {
         .flip_y = command.flags & flag_flip_y != 0,
         .erase = erase,
     } });
+    if (toned) scene.pop();
 }
 
 fn addGlyphs(scene: *zui.Scene, command: *const CCommand, quads: []const CQuad) void {

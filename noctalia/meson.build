@@ -1287,6 +1287,7 @@ if build_tests
                   '-Wl,--wrap=wl_proxy_get_version,--wrap=wl_proxy_marshal_flags',
                   '-Wl,--wrap=wl_proxy_add_listener,--wrap=wl_proxy_destroy',
                   '-Wl,--wrap=ailunia_zui_submit,--wrap=ailunia_zui_now_ns',
+                  '-Wl,--wrap=ailunia_zui_picture,--wrap=ailunia_zui_picture_present,--wrap=ailunia_zui_picture_drop',
                   '-Wl,--wrap=ailunia_zui_glyph_page,--wrap=ailunia_zui_glyph_update'],
     )
     test('zui_commands', zui_commands_test)

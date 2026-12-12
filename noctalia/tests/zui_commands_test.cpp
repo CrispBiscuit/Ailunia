@@ -7,8 +7,10 @@
 #include "wayland/wayland_connection.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdarg>
 #include <numbers>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 #include <wayland-client-protocol.h>
@@ -16,6 +18,9 @@
 namespace {
   std::vector<ailunia_zui_command> commands;
   std::vector<ailunia_zui_quad> submittedQuads;
+  using Pixel = std::array<uint8_t, 4>;
+  std::unordered_map<std::string, Pixel> atlas;
+  unsigned uploads = 0;
   uint32_t allocatedPages = 0;
   bool present = true;
   unsigned callbackCommits = 0;
@@ -73,6 +78,74 @@ namespace {
     TEST_CHECK(commands[1].kind == AILUNIA_ZUI_COMMAND_ARC && commands[1].arc_angles[1] == 2 * pi);
     TEST_CHECK(commands[2].edge.a > commands[commands.size() - 2].edge.a);
     TEST_CHECK(commands.back().kind == AILUNIA_ZUI_COMMAND_POP);
+  }
+
+  void checkPictureLifetime(ZuiRenderBackend& renderer, RenderTarget& target) {
+    auto& textures = renderer.textureManager();
+    constexpr Pixel red{255, 0, 0, 255};
+    constexpr Pixel blue{0, 0, 255, 255};
+    auto image = textures.loadFromRgba(red.data(), 1, 1);
+    RenderImageDraw draw{.texture = image.id, .width = 20, .height = 18};
+    TEST_CHECK(renderer.beginFrame(target));
+    renderer.drawImage(draw);
+    draw.tint = rgba(0.5F, 0.5F, 0.5F, 0.25F);
+    draw.saturation = 0;
+    draw.opacity = 0.5F;
+    draw.borderWidth = 1;
+    draw.borderColor = rgba(1, 1, 1);
+    renderer.drawImage(draw);
+    renderer.endFrame(target);
+    TEST_CHECK(atlas.size() == 1 && uploads == 1 && atlas.begin()->second == red);
+    const auto key = atlas.begin()->first;
+    TEST_CHECK(commands.size() == 7 && commands[4].kind == AILUNIA_ZUI_COMMAND_PICTURE);
+    TEST_CHECK(commands[4].key == key && commands[4].flags & AILUNIA_ZUI_FLAG_HAS_TONE);
+    TEST_CHECK(commands[4].tone[0] == 0 && commands[4].tone[1] == 0.5F);
+    TEST_CHECK(commands[4].opacity == 0.125F && commands[5].opacity == 0.5F);
+
+    // Save the red revision in a nested layer, then reuse its slot for blue.
+    auto inner = renderer.createFramebuffer(20, 18);
+    auto outer = renderer.createFramebuffer(20, 18);
+    TEST_CHECK(renderer.beginFrame(target));
+    renderer.bindFramebuffer(*inner);
+    renderer.drawImage(draw);
+    renderer.bindDefaultFramebuffer();
+    renderer.bindFramebuffer(*outer);
+    renderer.drawFullscreenTexture(inner->colorTexture(), false);
+    renderer.bindDefaultFramebuffer();
+    inner.reset();
+    TEST_CHECK(textures.updateSubImage(image, blue.data(), 0, 0, 1, 1, TextureDataFormat::Rgba));
+    renderer.drawImage(draw);
+    renderer.endFrame(target);
+    TEST_CHECK(atlas.size() == 2 && atlas.at(key) == red);
+    atlas.erase(key); // Simulate an eviction by the shared atlas.
+    TEST_CHECK(renderer.beginFrame(target));
+    renderer.drawFullscreenTexture(outer->colorTexture(), false);
+    renderer.endFrame(target);
+    TEST_CHECK(atlas.at(key) == red && uploads == 3);
+    outer.reset();
+    TEST_CHECK(renderer.beginFrame(target));
+    renderer.drawImage(draw);
+    renderer.endFrame(target);
+    TEST_CHECK(atlas.size() == 1 && atlas.begin()->second == blue);
+
+    textures.unload(image);
+    image = textures.loadFromRgba(red.data(), 1, 1);
+    TEST_CHECK(image.id == draw.texture);
+    TEST_CHECK(renderer.beginFrame(target));
+    renderer.drawImage(draw);
+    renderer.endFrame(target);
+    TEST_CHECK(atlas.size() == 1 && atlas.begin()->second == red && atlas.begin()->first != key);
+    // A streaming texture changes in place without a layer retaining the previous revision.
+    TEST_CHECK(textures.updateSubImage(image, blue.data(), 0, 0, 1, 1, TextureDataFormat::Rgba));
+    TEST_CHECK(renderer.beginFrame(target));
+    renderer.drawImage(draw);
+    renderer.endFrame(target);
+    TEST_CHECK(atlas.size() == 1 && atlas.begin()->second == blue);
+    textures.unload(image);
+    TEST_CHECK(renderer.beginFrame(target));
+    renderer.drawFullscreenTint(rgba(0, 0, 0));
+    renderer.endFrame(target);
+    TEST_CHECK(atlas.empty());
   }
 
   void checkFractionalViewport(ZuiRenderBackend& renderer) {
@@ -143,6 +216,14 @@ extern "C" {
     return reinterpret_cast<ailunia_zui*>(&canvas);
   }
   void __wrap_ailunia_zui_destroy(ailunia_zui*) {}
+  int32_t __wrap_ailunia_zui_picture_present(ailunia_zui*, const char* key) { return atlas.contains(key); }
+  int32_t __wrap_ailunia_zui_picture(ailunia_zui*, const char* key, uint32_t w, uint32_t h, const uint8_t* data) {
+    TEST_CHECK(w == 1 && h == 1);
+    std::copy_n(data, 4, atlas[key].begin());
+    ++uploads;
+    return AILUNIA_ZUI_OK;
+  }
+  void __wrap_ailunia_zui_picture_drop(ailunia_zui*, const char* key) { atlas.erase(key); }
   uint64_t __wrap_ailunia_zui_now_ns() { return 1; }
   int32_t __wrap_ailunia_zui_glyph_page(ailunia_zui*, int, uint32_t* page) {
     *page = ++allocatedPages;
@@ -214,5 +295,6 @@ int main() {
   renderer.drawFullscreenTint(white);
   renderer.endFrame(target);
   checkProgress(renderer, target);
+  checkPictureLifetime(renderer, target);
   checkFractionalViewport(renderer);
 }

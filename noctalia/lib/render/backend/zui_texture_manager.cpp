@@ -53,23 +53,51 @@ std::vector<std::uint8_t> ZuiTextureManager::packOpaque(std::span<const std::uin
   return {};
 }
 
-const std::uint8_t* ZuiPicture::rgba(std::vector<std::uint8_t>& scratch) const {
-  if (!packedBytes) return pixels;
+const std::uint8_t* ZuiPicture::rgbaPixels(std::vector<std::uint8_t>& scratch) const {
+  const auto& image = *source;
+  const auto pixels = static_cast<std::size_t>(image.width) * image.height;
+  const std::uint8_t* bytes = image.data.data();
+  if (image.packed) {
 #ifdef AILUNIA_HAVE_LZ4
-  const auto bytes = static_cast<std::uint64_t>(width) * height * 4U;
-  if (!pixels || width <= 0 || height <= 0 || bytes > LZ4_MAX_INPUT_SIZE || packedBytes > LZ4_MAX_INPUT_SIZE) {
-    return nullptr;
-  }
-  scratch.resize(bytes);
-  const auto size = static_cast<int>(bytes);
-  if (LZ4_decompress_safe(reinterpret_cast<const char*>(pixels), reinterpret_cast<char*>(scratch.data()),
-                          static_cast<int>(packedBytes), size) == size) {
-    return scratch.data();
-  }
+    if (pixels > LZ4_MAX_INPUT_SIZE / 4 || image.data.size() > LZ4_MAX_INPUT_SIZE) return nullptr;
+    const int size = static_cast<int>(pixels * 4);
+    scratch.resize(size);
+    if (LZ4_decompress_safe(reinterpret_cast<const char*>(bytes), reinterpret_cast<char*>(scratch.data()),
+                            static_cast<int>(image.data.size()), size) != size) return nullptr;
+    bytes = scratch.data();
 #else
-  (void)scratch;
+    return nullptr;
 #endif
-  return nullptr;
+  }
+
+  const bool alphaOnly = image.format == TextureDataFormat::Alpha;
+  if (!alphaOnly && mode == ZuiTint::Multiply && tint == rgba(1, 1, 1, 1) && saturation == 1) return bytes;
+
+  // For a packed image the decompressed scratch space doubles as the output.
+  if (!image.packed) scratch.resize(pixels * 4);
+  for (std::size_t i = 0; i < pixels; ++i) {
+    const auto offset = i * 4;
+    const float alpha = colorByte(bytes[alphaOnly ? i : offset + 3]);
+    float r = alphaOnly ? alpha : colorByte(bytes[offset]);
+    float g = alphaOnly ? alpha : colorByte(bytes[offset + 1]);
+    float b = alphaOnly ? alpha : colorByte(bytes[offset + 2]);
+    float coverage = alpha;
+    if (mode != ZuiTint::Multiply) {
+      // The source is already premultiplied. Multiplying by alpha again would darken soft edges.
+      if (mode == ZuiTint::LuminanceMask) coverage = 0.299F * r + 0.587F * g + 0.114F * b;
+      r = g = b = coverage;
+    } else if (saturation != 1) {
+      const float luma = 0.2126F * r + 0.7152F * g + 0.0722F * b;
+      r = std::lerp(luma, r, saturation);
+      g = std::lerp(luma, g, saturation);
+      b = std::lerp(luma, b, saturation);
+    }
+    scratch[offset] = toByte(r * tint.r * tint.a);
+    scratch[offset + 1] = toByte(g * tint.g * tint.a);
+    scratch[offset + 2] = toByte(b * tint.b * tint.a);
+    scratch[offset + 3] = toByte(coverage * tint.a);
+  }
+  return scratch.data();
 }
 
 TextureHandle ZuiTextureManager::loadPackedOpaque(std::span<const std::uint8_t> packed, int width, int height) {
@@ -83,32 +111,22 @@ TextureHandle ZuiTextureManager::loadPackedOpaque(std::span<const std::uint8_t> 
   return addRecord(std::move(record));
 }
 
-bool ZuiTextureManager::expand(Record& record) {
-  if (!record.packed) return true;
-  ZuiPicture picture{.key = {}, .pixels = record.data.data(), .width = record.width, .height = record.height,
-                     .packedBytes = record.data.size()};
-  std::vector<std::uint8_t> rgba;
-  if (!picture.rgba(rgba)) return false;
-  record.data = std::move(rgba);
-  record.packed = false;
-  return true;
-}
-
 ZuiTextureManager::~ZuiTextureManager() { cleanup(); }
 
 TextureHandle ZuiTextureManager::addRecord(Record record) {
+  rebuildBaseKey(record);
+  auto source = std::make_shared<Record>(std::move(record));
   std::uint32_t index = 0;
   if (!m_free.empty()) {
     index = m_free.back();
     m_free.pop_back();
-    m_records[index] = std::move(record);
+    m_records[index] = std::move(source);
   } else {
     index = static_cast<std::uint32_t>(m_records.size());
-    m_records.push_back(std::move(record));
+    m_records.push_back(std::move(source));
   }
 
-  Record& stored = m_records[index];
-  rebuildBaseKey(stored);
+  const Record& stored = *m_records[index];
 
   return TextureHandle{
       .id = TextureId{index + 1},
@@ -124,26 +142,6 @@ void ZuiTextureManager::rebuildBaseKey(Record& record) {
   // All texture managers on the same Wayland display share a zui atlas.
   static std::atomic<std::uint64_t> nextRevision{1};
   record.baseKey = std::format("t{:x}", nextRevision.fetch_add(1, std::memory_order_relaxed));
-  record.tinted.clear();
-}
-
-ZuiTextureManager::Record* ZuiTextureManager::recordFor(TextureId id) {
-  if (!id.valid()) {
-    return nullptr;
-  }
-  const auto index = static_cast<std::size_t>(id.value() - 1U);
-  if (index >= m_records.size()) {
-    return nullptr;
-  }
-  Record& record = m_records[index];
-  if (record.width <= 0 || record.height <= 0 || record.data.empty()) {
-    return nullptr;
-  }
-  return &record;
-}
-
-const ZuiTextureManager::Record* ZuiTextureManager::recordFor(TextureId id) const {
-  return const_cast<ZuiTextureManager*>(this)->recordFor(id);
 }
 
 TextureHandle ZuiTextureManager::loadFromRgba(const std::uint8_t* data, int width, int height, bool mipmap) {
@@ -316,24 +314,31 @@ bool ZuiTextureManager::updateSubImage(
 ) {
   const std::scoped_lock lock(m_mutex);
   if (!handle.valid() || handle.generation != m_generation || data == nullptr || x < 0 || y < 0 || width <= 0
-      || height <= 0 || x + width > handle.width || y + height > handle.height) {
+      || height <= 0 || width > handle.width - x || height > handle.height - y) {
     return false;
   }
 
-  Record* record = recordFor(handle.id);
-  if (record == nullptr) {
-    return false;
+  const auto index = handle.id.value() - 1U;
+  if (index >= m_records.size() || !m_records[index]) return false;
+  auto& record = m_records[index];
+  if (format != record->format || width > record->width - x || height > record->height - y) return false;
+  const int channels = format == TextureDataFormat::Alpha ? 1 : 4;
+  if (record->packed) {
+    std::vector<std::uint8_t> expanded;
+    if (!ZuiPicture{.key = {}, .source = record}.rgbaPixels(expanded)) return false;
+    auto fresh = std::make_shared<Record>();
+    fresh->width = record->width;
+    fresh->height = record->height;
+    fresh->data = std::move(expanded);
+    record = std::move(fresh);
+  } else if (record.use_count() > 1) {
+    // A recorded layer still needs the previous pixels if its atlas entry is evicted.
+    record = std::make_shared<Record>(*record);
+  } else {
+    // Retire the previous atlas key even for in-place streams. Move the buffer,
+    // so only the revision identity changes when no layer needs a snapshot.
+    record = std::make_shared<Record>(std::move(*record));
   }
-
-  const bool alphaOnly = record->format == TextureDataFormat::Alpha;
-  const int channels = alphaOnly ? 1 : 4;
-  if (format == TextureDataFormat::Alpha && !alphaOnly) {
-    return false;
-  }
-  if (format != TextureDataFormat::Alpha && format != record->format) {
-    return false;
-  }
-  if (!expand(*record)) return false;
 
   for (int row = 0; row < height; ++row) {
     std::uint8_t* dst = record->data.data()
@@ -345,6 +350,7 @@ bool ZuiTextureManager::updateSubImage(
   }
 
   rebuildBaseKey(*record);
+  m_released.store(true, std::memory_order_relaxed);
   return true;
 }
 
@@ -352,8 +358,9 @@ void ZuiTextureManager::unload(TextureHandle& handle) {
   const std::scoped_lock lock(m_mutex);
   if (handle.id.valid() && handle.generation == m_generation) {
     const auto index = static_cast<std::size_t>(handle.id.value() - 1U);
-    if (index < m_records.size()) {
-      m_records[index] = Record{};
+    if (index < m_records.size() && m_records[index]) {
+      m_records[index].reset();
+      m_released.store(true, std::memory_order_relaxed);
       m_free.push_back(static_cast<std::uint32_t>(index));
     }
   }
@@ -364,6 +371,7 @@ void ZuiTextureManager::cleanup() {
   const std::scoped_lock lock(m_mutex);
   m_records.clear();
   m_free.clear();
+  m_released.store(true, std::memory_order_relaxed);
 }
 
 void ZuiTextureManager::abandonGpuResources() noexcept {
@@ -373,66 +381,20 @@ void ZuiTextureManager::abandonGpuResources() noexcept {
   m_free.clear();
 }
 
-std::uint32_t ZuiTextureManager::packTint(const Color& tint) const {
-  const std::uint32_t r = toByte(tint.r);
-  const std::uint32_t g = toByte(tint.g);
-  const std::uint32_t b = toByte(tint.b);
-  const std::uint32_t a = toByte(tint.a);
-  return (r << 24U) | (g << 16U) | (b << 8U) | a;
-}
-
-std::vector<std::uint8_t> ZuiTextureManager::buildTinted(const Record& record, const Color& tint) const {
-  const auto pixels = static_cast<std::size_t>(record.width) * static_cast<std::size_t>(record.height);
-  std::vector<std::uint8_t> out(pixels * 4U);
-
-  if (record.format == TextureDataFormat::Alpha) {
-    for (std::size_t i = 0; i < pixels; ++i) {
-      const float coverage = static_cast<float>(record.data[i]) / 255.0F * tint.a;
-      out[i * 4U] = toByte(tint.r * coverage);
-      out[i * 4U + 1U] = toByte(tint.g * coverage);
-      out[i * 4U + 2U] = toByte(tint.b * coverage);
-      out[i * 4U + 3U] = toByte(coverage);
-    }
-    return out;
-  }
-
-  for (std::size_t i = 0; i < pixels; ++i) {
-    out[i * 4U] = toByte(static_cast<float>(record.data[i * 4U]) / 255.0F * tint.r * tint.a);
-    out[i * 4U + 1U] = toByte(static_cast<float>(record.data[i * 4U + 1U]) / 255.0F * tint.g * tint.a);
-    out[i * 4U + 2U] = toByte(static_cast<float>(record.data[i * 4U + 2U]) / 255.0F * tint.b * tint.a);
-    out[i * 4U + 3U] = toByte(static_cast<float>(record.data[i * 4U + 3U]) / 255.0F * tint.a);
-  }
-  return out;
-}
-
-std::optional<ZuiPicture> ZuiTextureManager::picture(TextureId id, const Color& tint) {
+std::optional<ZuiPicture> ZuiTextureManager::picture(TextureId id, Color tint, ZuiTint mode, float saturation) const {
   const std::scoped_lock lock(m_mutex);
-  Record* record = recordFor(id);
-  if (record == nullptr) {
-    return std::nullopt;
-  }
+  const auto index = id.value() - 1U;
+  if (!id.valid() || index >= m_records.size() || !m_records[index]) return std::nullopt;
+  const auto& record = m_records[index];
+  ZuiPicture picture{.key = record->baseKey, .source = record};
+  if (mode == ZuiTint::Multiply && tint == rgba(1, 1, 1, 1) && saturation == 1) return picture;
 
-  const std::uint32_t tintKey = packTint(tint);
-  if (record->format == TextureDataFormat::Rgba && tintKey == 0xFFFFFFFFU) {
-    return ZuiPicture{
-        .key = record->baseKey,
-        .pixels = record->data.data(),
-        .width = record->width,
-        .height = record->height,
-        .packedBytes = record->packed ? record->data.size() : 0,
-    };
-  }
-
-  auto it = record->tinted.find(tintKey);
-  if (it == record->tinted.end()) {
-    if (!expand(*record)) return std::nullopt;
-    it = record->tinted.emplace(tintKey, buildTinted(*record, tint)).first;
-  }
-
-  return ZuiPicture{
-      .key = std::format("{}.{:08x}", record->baseKey, tintKey),
-      .pixels = it->second.data(),
-      .width = record->width,
-      .height = record->height,
-  };
+  const auto r = toByte(tint.r), g = toByte(tint.g), b = toByte(tint.b), a = toByte(tint.a);
+  const auto sat = toByte(saturation);
+  picture.key = std::format("{}.{:x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+                            record->baseKey, static_cast<int>(mode), r, g, b, a, sat);
+  picture.tint = rgba(colorByte(r), colorByte(g), colorByte(b), colorByte(a));
+  picture.mode = mode;
+  picture.saturation = colorByte(sat);
+  return picture;
 }

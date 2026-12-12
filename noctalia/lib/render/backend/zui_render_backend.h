@@ -28,7 +28,6 @@ public:
   bool isReady() const noexcept override;
 
   [[nodiscard]] bool ensure(std::uint32_t bufferWidth, std::uint32_t bufferHeight, float scale);
-  [[nodiscard]] bool ensureUploaded(const ZuiPicture& picture);
   [[nodiscard]] ailunia_zui* handle() const noexcept { return m_handle; }
   [[nodiscard]] wl_surface* wlSurface() const noexcept { return m_wlSurface; }
   [[nodiscard]] std::uint32_t width() const noexcept { return m_width; }
@@ -116,6 +115,7 @@ private:
     int height = 0;
     std::vector<ailunia_zui_command> commands;
     std::vector<ailunia_zui_quad> quads;
+    std::vector<ZuiPicture> pictures;
     Color background = rgba(0.0F, 0.0F, 0.0F, 0.0F);
     float blur = 0.0F;
     bool alive = true;
@@ -130,6 +130,7 @@ private:
   };
 
   void append(const ailunia_zui_command& command);
+  [[nodiscard]] bool usePicture(const ZuiPicture& picture);
   void appendArc(float width, float height, float thickness, Color color, float start, float sweep, bool roundCap);
   void appendQuad(const ailunia_zui_quad& quad);
   [[nodiscard]] std::uint32_t currentQuadCount() const;
@@ -150,6 +151,8 @@ private:
   std::vector<ailunia_zui_quad> m_quads;
   std::vector<GlyphPage> m_glyphPages;
   std::unordered_map<std::uint32_t, Layer> m_layers;
+  std::unordered_map<std::string, std::weak_ptr<const ZuiTextureData>> m_uploaded;
+  bool m_checkPictures = false;
   std::uint32_t m_nextLayerId = 1;
   std::uint32_t m_recordingLayer = 0;
   std::uint32_t m_nextTag = 1;
