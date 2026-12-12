@@ -237,6 +237,7 @@ void PluginDesktopWidget::setupScriptWatch() {
 void PluginDesktopWidget::teardownScriptWatch() { m_scriptWatcher.stop(); }
 
 void PluginDesktopWidget::reloadScript() {
+  m_sourcePath = m_scriptWatcher.entryPath();
   std::string source = readFile(m_sourcePath);
   auto name = m_sourcePath.filename().string();
   if (source.empty() || m_runtime == nullptr) {

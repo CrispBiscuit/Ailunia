@@ -77,9 +77,19 @@ namespace scripting {
     }
     auto& tracked = *m_retained;
     const auto entry = PluginRegistry::instance().resolve(tracked.id);
-    if (!entry || entry->entry->kind != tracked.kind || entry->pluginDir != tracked.root
-        || entry->sourcePath != m_entryPath || (entry->directoryId == tracked.directory && !tracked.pendingReload)) {
+    if (!entry || entry->entry->kind != tracked.kind || entry->pluginDir != tracked.root) {
       return false;
+    }
+    const bool renamed = entry->sourcePath != m_entryPath;
+    if (!renamed && entry->directoryId == tracked.directory && !tracked.pendingReload) {
+      return false;
+    }
+    if (renamed) {
+      // The same entry can move within its published plugin. Do not keep
+      // dependencies from the old script as recovery watches for a new one.
+      m_entryPath = entry->sourcePath;
+      m_modulePaths.clear();
+      m_incomplete = false;
     }
     tracked.pendingReload = false;
     tracked.directory = entry->directoryId;
@@ -89,6 +99,10 @@ namespace scripting {
     const auto runtime = tracked.runtime.lock();
     if (!runtime) {
       return false;
+    }
+    if (renamed) {
+      tracked.verifyModules = false;
+      return true;
     }
     std::ifstream file(m_entryPath, std::ios::binary);
     std::ostringstream source;

@@ -27,6 +27,8 @@ namespace scripting {
     void trackEntry(std::string_view entryId, const std::shared_ptr<ScriptRuntime>& runtime);
     static void refreshRetainedEntries();
     bool replacementNeedsReload();
+    const std::filesystem::path& entryPath() const { return m_entryPath; }
+    bool loadIncomplete() const { return m_incomplete; }
     [[nodiscard]] bool acceptDependencies(const ScriptResult& result);
     void stop();
     // While a load is incomplete, keep the last working dependencies as

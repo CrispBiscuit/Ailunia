@@ -67,7 +67,7 @@ void PluginShortcut::start() {
     if (!m_scriptWatcher.acceptDependencies(result)) {
       return;
     }
-    if (result.modulePathsKnown) {
+    if (result.modulePathsKnown && !m_scriptWatcher.loadIncomplete()) {
       recordLoadedModuleMtimes(result.modulePaths);
     }
     handleResult(result);
@@ -97,7 +97,23 @@ void PluginShortcut::onPanelOpen() {
   if (m_runtime == nullptr) {
     return;
   }
-  if (m_scriptWatcher.replacementNeedsReload() || sourceChangedSinceLoad()) {
+  bool changed = m_scriptWatcher.replacementNeedsReload() || m_scriptWatcher.loadIncomplete();
+  if (!changed && sourceChangedSinceLoad()) {
+    // An export may touch every timestamp without changing a single script.
+    // Refresh the metadata in that case without rerunning the tile's startup.
+    changed = !m_runtime->sourcesMatch(readFile(m_sourcePath));
+    if (!changed) {
+      recordLoadedSourceMtime();
+      for (auto& [path, stamp] : m_loadedModuleMtimes) {
+        std::error_code ec;
+        const auto now = std::filesystem::last_write_time(path, ec);
+        if (!ec) {
+          stamp = now;
+        }
+      }
+    }
+  }
+  if (changed) {
     reloadScript(false);
   } else {
     armTimer();
@@ -164,6 +180,7 @@ void PluginShortcut::resetPresentation() {
 }
 
 void PluginShortcut::reloadScript(bool notifyUser) {
+  m_sourcePath = m_scriptWatcher.entryPath();
   std::string code = readFile(m_sourcePath);
   auto name = m_sourcePath.filename().string();
   if (code.empty()) {
