@@ -1,9 +1,12 @@
 #include "render/backend/zui_render_backend.h"
 #include "render/render_target.h"
+#include "render/scene/image_node.h"
 #include "render/scene/ring_node.h"
 #include "render/text/cairo_text_renderer.h"
 #include "shell/render/graph_node.h"
 #include "tests/test_check.h"
+#include "ui/controls/image.h"
+#include "ui/palette.h"
 #include "viewporter-client-protocol.h"
 #include "wayland/surface.h"
 #include "wayland/wayland_connection.h"
@@ -521,6 +524,28 @@ extern "C" {
 }
 
 int main() {
+  {
+    // A theme transition is a repaint, not necessarily a new layout.
+    Image image;
+    const auto* node = dynamic_cast<const ImageNode*>(image.children().front().get());
+    TEST_CHECK(node != nullptr);
+    Palette colors{};
+    colors.surface = rgba(1, 0, 0);
+    setPalette(colors);
+    image.setPaletteScrim([] {
+      ImageScrim shade{.enabled = true};
+      shade.stops[0].color = colorForRole(ColorRole::Surface);
+      return shade;
+    });
+    TEST_CHECK(node->scrim().stops[0].color == colors.surface);
+    colors.surface = rgba(0, 0, 1);
+    setPalette(colors);
+    TEST_CHECK(node->scrim().stops[0].color == colors.surface);
+    image.setScrim({});
+    setPalette(Palette{});
+    TEST_CHECK(!node->scrim().enabled);
+  }
+
   ZuiRenderBackend renderer;
   RenderTarget target;
   char surface;

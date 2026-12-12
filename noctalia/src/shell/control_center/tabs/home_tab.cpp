@@ -310,6 +310,19 @@ std::unique_ptr<Flex> HomeTab::create() {
     );
   }
 
+  for (Image* layer : {m_wallpaperPlaceholder, m_wallpaperBg}) {
+    layer->setPaletteScrim([] {
+      const Color surface = colorForRole(ColorRole::Surface);
+      const Color opaque = rgba(surface.r, surface.g, surface.b, surface.a * 0.9F);
+      const Color clear = rgba(surface.r, surface.g, surface.b, 0.0F);
+      return ImageScrim{
+          .direction = GradientDirection::Horizontal,
+          .stops = {{{0.0F, opaque}, {0.25F, opaque}, {0.9F, clear}, {1.0F, clear}}},
+          .enabled = true,
+      };
+    });
+  }
+
   m_radiusChangedConn = Style::cornerRadiusChanged().connect([this] {
     if (m_wallpaperBg == nullptr) {
       return;
@@ -1093,17 +1106,6 @@ void HomeTab::layoutWallpaperBackground(Renderer& renderer) {
   const float ch = std::max(0.0F, m_userCard->height() - bw * 2.0F);
   const float radius = std::max(0.0F, Style::scaledRadiusXl(contentScale()) - bw);
 
-  const Color surface = colorForRole(ColorRole::Surface);
-  const Color translucentSurface = rgba(surface.r, surface.g, surface.b, surface.a * 0.9F);
-  const Color transparentSurface = rgba(surface.r, surface.g, surface.b, 0.0F);
-  const ImageScrim scrim{
-      .direction = GradientDirection::Horizontal,
-      .stops =
-          {GradientStop{0.0F, translucentSurface}, GradientStop{0.25F, translucentSurface},
-           GradientStop{0.9F, transparentSurface}, GradientStop{1.0F, transparentSurface}},
-      .enabled = true,
-  };
-
   for (Image* layer : {m_wallpaperPlaceholder, m_wallpaperBg}) {
     if (layer == nullptr) {
       continue;
@@ -1111,7 +1113,6 @@ void HomeTab::layoutWallpaperBackground(Renderer& renderer) {
     layer->setPosition(bw, bw);
     layer->setSize(cw, ch);
     layer->setRadius(radius);
-    layer->setScrim(scrim);
   }
 
   syncWallpaperBackground(renderer);
