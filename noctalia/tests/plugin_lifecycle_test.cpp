@@ -1,6 +1,8 @@
 #include "config/config_service.h"
 #include "config/toml.h"
 #include "core/deferred_call.h"
+#include "lua.h"
+#include "scripting/luau_host.h"
 #include "scripting/plugin_manager.h"
 #include "scripting/plugin_registry.h"
 #include "scripting/plugin_script_watcher.h"
@@ -74,6 +76,67 @@ namespace {
 
 int main() {
   scripting::ScriptApiContext api;
+
+  {
+    LuauHost host(api, "test/paused:panel");
+    host.collectAfterLoad();
+    auto* vm = host.state();
+    lua_gc(vm, LUA_GCSTOP, 0);
+    lua_createtable(vm, 32768, 0);
+    lua_pop(vm, 1);
+    const auto high = lua_totalbytes(vm, -1);
+    host.collectWhenIdle();
+    TEST_CHECK(!lua_gc(vm, LUA_GCISRUNNING, 0) && lua_totalbytes(vm, -1) == high);
+    lua_gc(vm, LUA_GCRESTART, 0);
+    host.collectWhenIdle();
+    TEST_CHECK(lua_totalbytes(vm, -1) < high);
+    lua_createtable(vm, 32768, 0);
+    lua_pop(vm, 1);
+    const auto again = lua_totalbytes(vm, -1);
+    host.collectWhenIdle();
+    TEST_CHECK(lua_totalbytes(vm, -1) == again);
+  }
+
+  {
+    // The view has no onClose handler. Its update callback also remains
+    // absent, so an idle check must not depend on either function running.
+    scripting::ScriptRuntime runtime("test/retained:panel", {}, api, {});
+    const auto idle = [&] { return runtime.loadedWithoutUpdate(); };
+    const auto bytes = [] {
+      for (const auto& entry : LuauHost::memorySnapshot()) {
+        if (entry.runtimeName == "test/retained:panel") return entry.bytes;
+      }
+      return std::size_t{0};
+    };
+    runtime.start(
+        "=retained",
+        R"(
+          local saved = { n = 0 }
+          local cache = setmetatable({}, { __mode = "v" })
+          function populate()
+            saved.n += 1
+            cache.data = table.create(32768, saved.n)
+          end
+          function onOpen()
+            if saved.n == 1 and cache.data == nil then noctalia.state.set("retained", true) end
+          end
+        )",
+        {}
+    );
+    TEST_CHECK(drainUntil(idle));
+    const auto before = bytes();
+    TEST_CHECK(before > 0 && runtime.enqueueCall("populate", {}));
+    TEST_CHECK(drainUntil(idle));
+    const auto open = bytes();
+    TEST_CHECK(open > before + 128 * 1024);
+    runtime.setIdleCollectionEnabled(true);
+    TEST_CHECK(runtime.enqueueCall("onClose", {}));
+    TEST_CHECK(drainUntil(idle));
+    TEST_CHECK(bytes() > 0 && bytes() + 128 * 1024 < open);
+    runtime.setIdleCollectionEnabled(false);
+    TEST_CHECK(runtime.enqueueCall("onOpen", {}));
+    TEST_CHECK(waitForState("test/retained", "retained"));
+  }
 
   {
     // A late host replays the same data. Replacing the worker's handlers

@@ -95,6 +95,8 @@ namespace scripting {
     // True only while idle with no global update(). A pending callback can
     // install one before the next tick, including after a failed worker start.
     bool loadedWithoutUpdate() const;
+    // Opt in only while a view is hidden. The worker retains the live VM.
+    void setIdleCollectionEnabled(bool enabled);
     bool unhealthy() const;
 
   private:

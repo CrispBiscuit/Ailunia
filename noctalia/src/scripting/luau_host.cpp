@@ -4404,6 +4404,29 @@ void LuauHost::collectAfterLoad() {
   if (lua_gc(m_thread, LUA_GCISRUNNING, 0)) {
     lua_gc(m_thread, LUA_GCCOLLECT, 0);
   }
+  m_bytesAfterCollection = lua_totalbytes(m_thread, -1);
+}
+
+void LuauHost::collectWhenIdle() {
+  // A closed panel may still rebuild its UI in response to state changes.
+  // Count VM bytes, not the whole pages reserved by its allocator. A natural
+  // GC cycle can already have lowered the live set since the last check.
+  constexpr std::size_t kMinGrowth = 64 * 1024;
+  constexpr std::size_t kSmallHeap = 2 * 1024 * 1024;
+  const auto bytes = lua_totalbytes(m_thread, -1);
+  m_bytesAfterCollection = std::min(m_bytesAfterCollection, bytes);
+  if (bytes > kSmallHeap || bytes - m_bytesAfterCollection < std::max(kMinGrowth, m_bytesAfterCollection / 4)) {
+    return;
+  }
+
+  // Keep frequent publishers and large VMs on their usual incremental GC.
+  const auto now = std::chrono::steady_clock::now();
+  if (now < m_nextIdleCollection || !lua_gc(m_thread, LUA_GCISRUNNING, 0)) {
+    return;
+  }
+  lua_gc(m_thread, LUA_GCCOLLECT, 0);
+  m_bytesAfterCollection = lua_totalbytes(m_thread, -1);
+  m_nextIdleCollection = now + std::chrono::seconds(2);
 }
 
 bool LuauHost::pushCallback(const char* name) {

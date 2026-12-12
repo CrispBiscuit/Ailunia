@@ -329,6 +329,7 @@ namespace scripting {
     bool hasOnKey = false;
     bool hasOnKeyKnown = false;
     bool idleWithoutUpdate = false;
+    bool idleCollectionEnabled = false;
     bool unhealthy = false;
     int consecutiveTimeouts = 0;
     // Shell config paths the current load read via noctalia.getSetting. Written on the
@@ -783,13 +784,16 @@ namespace scripting {
         ScriptEvent event;
         {
           std::unique_lock lock(mutex);
-          // Any callback can add or remove update(). Probe once as the batch
-          // drains, on the sole VM worker, without holding the mailbox lock.
-          if (queue.empty() && ranScript && host) {
+          // Keep exclusive ownership until both checks finish. A panel without
+          // an onClose function can become idle without running any script.
+          if (queue.empty() && host && (ranScript || idleCollectionEnabled) && !stopping) {
+            const bool collect = idleCollectionEnabled;
             lock.unlock();
-            const bool absent = !host->hasGlobal("update");
+            if (collect) host->collectWhenIdle();
+            // Any callback can add or remove update().
+            const bool absent = ranScript && !host->hasGlobal("update");
             lock.lock();
-            if (queue.empty()) {
+            if (queue.empty() && ranScript) {
               idleWithoutUpdate = absent;
             }
           }
@@ -1574,6 +1578,12 @@ namespace scripting {
     }
     std::scoped_lock lock(m_state->mutex);
     return m_state->canSkipUpdateLocked();
+  }
+
+  void ScriptRuntime::setIdleCollectionEnabled(bool enabled) {
+    if (m_state == nullptr) return;
+    std::scoped_lock lock(m_state->mutex);
+    m_state->idleCollectionEnabled = enabled;
   }
 
   bool ScriptRuntime::unhealthy() const {

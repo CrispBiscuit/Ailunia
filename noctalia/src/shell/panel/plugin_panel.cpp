@@ -260,6 +260,7 @@ void PluginPanel::onOpen(std::string_view context) {
   m_open = true;
   m_openContext = std::string(context);
   if (m_runtime != nullptr) {
+    m_runtime->setIdleCollectionEnabled(false);
     (void)m_runtime->enqueueCallStrings("onOpen", std::string(context), {}, makeScriptSnapshot());
   }
   startTickTimer();
@@ -286,6 +287,7 @@ void PluginPanel::onClose() {
   m_reconciler.reset();
   m_pendingFocusArea = nullptr;
   if (m_runtime != nullptr) {
+    m_runtime->setIdleCollectionEnabled(true);
     (void)m_runtime->enqueueCall("onClose", makeScriptSnapshot());
   }
 }

@@ -281,6 +281,7 @@ public:
   // Bytes currently allocated by this VM (tracked by the custom allocator).
   std::size_t memoryUsedBytes() const noexcept { return m_memUsed.load(std::memory_order_relaxed); }
   void collectAfterLoad();
+  void collectWhenIdle();
 
   // Diagnostics: one row per live plugin VM. Aggregate by pluginId to compare the
   // current per-entry VM layout with a shared per-plugin VM layout.
@@ -351,6 +352,8 @@ private:
   HttpStreamEventHandler m_httpStreamEventHandler;
   lua_State* m_mainState = nullptr; // main state, frozen by luaL_sandbox
   lua_State* m_thread = nullptr;    // sandboxed thread; user code runs here
+  std::size_t m_bytesAfterCollection = 0;
+  std::chrono::steady_clock::time_point m_nextIdleCollection{};
   int m_threadRef = -1;             // registry ref pinning m_thread against the GC
   // ref into the registry, keyed by canonical module path
   std::unordered_map<std::string, int> m_moduleCache;
