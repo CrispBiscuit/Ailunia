@@ -233,6 +233,7 @@ namespace {
       if (cmd.kind == AILUNIA_ZUI_COMMAND_PUSH && cmd.transform[4] == -15) scrolled = true;
       if (cmd.kind != AILUNIA_ZUI_COMMAND_PATH) continue;
       TEST_CHECK(cmd.quad_count == 3 && cmd.quad_offset == paths * 3U);
+      TEST_CHECK((cmd.flags & AILUNIA_ZUI_FLAG_ROUND_CAP) == 0);
       TEST_CHECK(cmd.edge.a == 0.5F && cmd.edge_width > 0 && cmd.fill.a > 0 && cmd.fill.a < cmd.edge.a);
       TEST_CHECK(cmd.edge.r == (paths == 0) && cmd.edge.g == (paths == 1) && cmd.edge.b == (paths == 2));
       ++paths;
@@ -256,6 +257,7 @@ namespace {
       if (cmd.kind != AILUNIA_ZUI_COMMAND_PATH) continue;
       const auto& a = submittedQuads.at(cmd.quad_offset);
       const auto& b = submittedQuads.at(cmd.quad_offset + cmd.quad_count - 1);
+      TEST_CHECK((cmd.flags & AILUNIA_ZUI_FLAG_ROUND_CAP) != 0);
       TEST_CHECK((b.source.width - a.dest.x) * ctx.pixelScaleX < 1024);
     }
     graph.setCount1(0);

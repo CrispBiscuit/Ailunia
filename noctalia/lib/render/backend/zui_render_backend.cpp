@@ -797,6 +797,8 @@ void ZuiRenderBackend::drawCurve(const CustomDrawContext& context, const CurveDr
       remaining = remaining.subspan(1);
     }
     path.fill = path.edge;
+    // Butt caps leave two partially covered pixels where adjacent masks meet.
+    if (left != curve.segments.front().x0 || !remaining.empty()) path.flags |= AILUNIA_ZUI_FLAG_ROUND_CAP;
     const float plotHeight = std::max(2 * curve.baseline - context.height, 0.0001F);
     path.fill.a *= curve.fillOpacity * context.opacity * std::clamp((curve.baseline - top) / plotHeight, 0.0F, 1.0F);
     append(path);

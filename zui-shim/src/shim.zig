@@ -301,7 +301,7 @@ fn addPath(scene: *zui.Scene, command: *const CCommand, quads: []const CQuad) vo
     const count: usize = command.quad_count;
     if (count == 0 or count > 128 or start > quads.len or count > quads.len - start) return;
     const parts = quads[start..][0..count];
-    var path: [128 + 4]zui.Command = undefined;
+    var path: [128 + 6]zui.Command = undefined;
     path[0] = .{ .move = .{ parts[0].dest.x, parts[0].dest.y } };
     for (parts, 1..) |part, i| {
         const a = part.dest;
@@ -309,9 +309,16 @@ fn addPath(scene: *zui.Scene, command: *const CCommand, quads: []const CQuad) vo
         path[i] = .{ .cubic = .{ .{ a.width, a.height }, .{ b.x, b.y }, .{ b.width, b.height } } };
     }
     if (command.fill.a > 0) {
-        path[count + 1] = .{ .line = .{ parts[count - 1].source.width, command.rect.y } };
-        path[count + 2] = .{ .line = .{ parts[0].dest.x, command.rect.y } };
-        path[count + 3] = .close;
+        // Double back along the baseline to add a transparent texel at
+        // each side of the fill mask. At fractional offsets the sampler
+        // needs the edge of both tiles, even outside their visible bounds.
+        const right = parts[count - 1].source.width;
+        const left = parts[0].dest.x;
+        path[count + 1] = .{ .line = .{ right, command.rect.y } };
+        path[count + 2] = .{ .line = .{ right + 1, command.rect.y } };
+        path[count + 3] = .{ .line = .{ left - 1, command.rect.y } };
+        path[count + 4] = .{ .line = .{ left, command.rect.y } };
+        path[count + 5] = .close;
         var clear = toColor(command.fill);
         clear[3] = 0;
         const stops = [_]zui.Stop{
@@ -319,14 +326,19 @@ fn addPath(scene: *zui.Scene, command: *const CCommand, quads: []const CQuad) vo
             .{ .color = clear, .position = 1 },
         };
         scene.item(command.reserved, .{ .path = .{
-            .commands = path[0 .. count + 4],
+            .commands = path[0 .. count + 6],
             .fill = .{ .gradient = .{ .linear = .{ .angle_degrees = 180, .stops = &stops } } },
         } });
     }
     if (command.edge_width > 0 and command.edge.a > 0) {
         scene.item(command.tag, .{ .path = .{
             .commands = path[0 .. count + 1],
-            .stroke = .{ .width = command.edge_width, .color = toColor(command.edge), .join = .round },
+            .stroke = .{
+                .width = command.edge_width,
+                .color = toColor(command.edge),
+                .join = .round,
+                .cap = if (command.flags & flag_round_cap != 0) .round else .butt,
+            },
         } });
     }
 }
