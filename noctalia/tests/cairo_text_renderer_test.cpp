@@ -67,7 +67,9 @@ namespace {
   }
 
   void middleEllipsisSpacingCase(CairoTextRenderer& renderer) {
-    const TextFont font{.family = "monospace"};
+    // The literal and Pango's inserted ellipsis must come from the same
+    // fixed-pitch face for the six-letter reference to be meaningful.
+    const TextFont font{.family = "DejaVu Sans Mono,Noto Sans Mono,Liberation Mono,monospace"};
     for (const float scale : {1.0F, 1.25F, 1.5F, 2.0F}) {
       const auto retained = renderer.measure(scale, "MMM…MMM", 14.0F, font);
       const auto glyph = renderer.measure(scale, "M", 14.0F, font);
@@ -89,6 +91,31 @@ namespace {
           scale, "MMM MMM", 14.0F, font, spaces.width + 20.0F, 1, TextAlign::Start, TextEllipsize::Middle
       );
       TEST_CHECK(sameMetrics(spaces, unchanged));
+    }
+  }
+
+  // In a CJK locale "monospace" can select different faces for M and
+  // Pango's ellipsis. A small increase in the width budget should not
+  // stretch the gap when the number of retained letters stays constant.
+  void fallbackEllipsisSpacingCase(CairoTextRenderer& renderer) {
+    const TextFont font{.family = "monospace"};
+    const std::string text(40, 'M');
+    for (const float scale : {1.0F, 1.25F, 1.5F, 2.0F}) {
+      const auto cell = renderer.measure(scale, "M", 14.0F, font).width;
+      TEST_CHECK(cell > 0.0F);
+      const auto width = [&](float cells) {
+        const auto result = renderer.measure(
+            scale, text, 14.0F, font, cells * cell, 1, TextAlign::Start, TextEllipsize::Middle
+        );
+        TEST_CHECK(result.lineCount == 1 && result.width > cell && result.width <= cells * cell + 0.01F);
+        return result.width;
+      };
+      // This interval fits at most one additional M, wherever a font
+      // fallback puts the boundary. At least one pair must be unchanged.
+      const float low = width(7.125F);
+      const float mid = width(7.375F);
+      const float high = width(7.625F);
+      TEST_CHECK(std::abs(low - mid) < 0.01F || std::abs(mid - high) < 0.01F);
     }
   }
 
@@ -132,6 +159,7 @@ int main() {
   scaleKeyedCacheCase(renderer);
   wrappingBoundaryCase(renderer);
   middleEllipsisSpacingCase(renderer);
+  fallbackEllipsisSpacingCase(renderer);
   fractionalScaleResizeStabilityCase();
   return 0;
 }
