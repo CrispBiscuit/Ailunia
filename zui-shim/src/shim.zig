@@ -97,7 +97,7 @@ const CCommand = extern struct {
     fill_kind: u32,
     stop_count: u32,
     gradient_angle: f32,
-    stop_position: [4]f32,
+    positions: extern union { stop: [4]f32, arc: [2]f32 },
     stop_color: [4]CColor,
     fit: u32,
     key: [40]u8,
@@ -114,10 +114,12 @@ const command_shadow: u32 = 3;
 const command_picture: u32 = 4;
 const command_glyphs: u32 = 5;
 const command_erase: u32 = 7;
+const command_arc: u32 = 8;
 
 const flag_has_clip: u32 = 1;
 const flag_has_edge: u32 = 2;
 const flag_flip_y: u32 = 4;
+const flag_round_cap: u32 = 8;
 // Alpha glyph page tag (bit 31 is zui's colored-page flag).
 const alpha_page: u32 = 1 << 30;
 
@@ -234,7 +236,7 @@ fn addBox(scene: *zui.Scene, command: *const CCommand) void {
             const color = toColor(command.stop_color[i]);
             stops[i] = .{
                 .color = .{ color[0], color[1], color[2], color[3] * opacity },
-                .position = command.stop_position[i],
+                .position = command.positions.stop[i],
             };
         }
         fill = .{ .gradient = .{ .linear = .{
@@ -248,6 +250,35 @@ fn addBox(scene: *zui.Scene, command: *const CCommand) void {
         .radii = toRadii(command.radii),
         .fill = fill,
         .edge = edge,
+    } });
+}
+
+fn addArc(scene: *zui.Scene, command: *const CCommand) void {
+    const rect = command.rect;
+    const diameter = @min(rect.width, rect.height);
+    const width = @min(command.edge_width, diameter * 0.5);
+    const start, const sweep = command.positions.arc;
+    if (!(width > 0 and sweep > 0)) return;
+    const turn = 2.0 * std.math.pi;
+    const path = [_]zui.Command{
+        .{ .arc = .{
+            .center = .{ rect.x + rect.width * 0.5, rect.y + rect.height * 0.5 },
+            .radius = (diameter - width) * 0.5,
+            .from = start,
+            .to = start + @min(sweep, turn),
+            .clockwise = true,
+        } },
+        .close,
+    };
+    var color = toColor(command.edge);
+    color[3] *= std.math.clamp(command.opacity, 0.0, 1.0);
+    scene.item(command.tag, .{ .path = .{
+        .commands = if (sweep >= turn) &path else path[0..1],
+        .stroke = .{
+            .width = width,
+            .color = color,
+            .cap = if (command.flags & flag_round_cap != 0) .round else .butt,
+        },
     } });
 }
 
@@ -436,6 +467,7 @@ pub export fn ailunia_zui_submit(
             switch (command.kind) {
                 command_box => addBox(scene, command),
                 command_shadow => addShadow(scene, command),
+                command_arc => addArc(scene, command),
                 command_push => addPush(scene, command),
                 command_pop => scene.pop(),
                 command_picture, command_erase => {

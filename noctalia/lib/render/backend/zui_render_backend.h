@@ -84,6 +84,7 @@ public:
   void drawImage(const RenderImageDraw& draw) override;
   void drawEraseImage(const RenderImageDraw& draw) override;
   void drawGlyph(const RenderGlyphDraw& draw) override;
+  void drawRing(const CustomDrawContext& context, const RingStyle& style) override;
   void drawSpinner(
       float surfaceWidth, float surfaceHeight, float width, float height, const SpinnerStyle& style,
       const Mat3& transform
@@ -129,6 +130,7 @@ private:
   };
 
   void append(const ailunia_zui_command& command);
+  void appendArc(float width, float height, float thickness, Color color, float start, float sweep, bool roundCap);
   void appendQuad(const ailunia_zui_quad& quad);
   [[nodiscard]] std::uint32_t currentQuadCount() const;
   [[nodiscard]] Layer* currentLayer();

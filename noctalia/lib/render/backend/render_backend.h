@@ -17,6 +17,7 @@
 class GlSharedContext;
 class RenderTarget;
 class TextureManager;
+struct CustomDrawContext;
 struct wl_surface;
 
 class RenderFramebuffer {
@@ -147,6 +148,7 @@ public:
   // wallpaper masks; backends without a native erase fall back to drawImage.
   virtual void drawEraseImage(const RenderImageDraw& draw) { drawImage(draw); }
   virtual void drawGlyph(const RenderGlyphDraw& draw) = 0;
+  virtual void drawRing(const CustomDrawContext& context, const RingStyle& style) = 0;
   virtual void drawSpinner(
       float surfaceWidth, float surfaceHeight, float width, float height, const SpinnerStyle& style,
       const Mat3& transform

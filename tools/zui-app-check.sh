@@ -293,12 +293,16 @@ XDG_CONFIG_HOME="$config_home" XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$run
   >"$run/noctalia.log" 2>&1 &
 app_pid=$!
 
+check_app_running() {
+  if ! kill -0 "$app_pid" 2>/dev/null || grep -Fq '[ERR] fatal:' "$run/noctalia.log"; then
+    echo "Ailunia exited or reported a fatal error during capture" >&2
+    tail -20 "$run/noctalia.log" >&2
+    exit 1
+  fi
+}
+
 sleep 4
-if ! kill -0 "$app_pid" 2>/dev/null; then
-  echo "noctalia exited before the screenshot" >&2
-  tail -40 "$run/noctalia.log" >&2
-  exit 1
-fi
+check_app_running
 
 send_msg() {
   XDG_CONFIG_HOME="$config_home" XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$run/cache" \
@@ -439,6 +443,7 @@ if [ "${AILUNIA_SURFACE:-}" = screen-recorder-overlay ]; then
 fi
 
 sleep "$seconds"
+check_app_running
 
 if [ "${AILUNIA_RENDERER:-zui}" = "zui" ] && ! grep -q "renderer: zui" "$run/noctalia.log"; then
   echo "zui backend was not selected" >&2

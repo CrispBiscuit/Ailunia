@@ -1,5 +1,6 @@
 #include "render/backend/zui_render_backend.h"
 #include "render/render_target.h"
+#include "render/scene/ring_node.h"
 #include "tests/test_check.h"
 #include "viewporter-client-protocol.h"
 #include "wayland/surface.h"
@@ -7,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdarg>
+#include <numbers>
 #include <utility>
 #include <vector>
 #include <wayland-client-protocol.h>
@@ -36,6 +38,42 @@ namespace {
       return createWlSurface();
     }
   };
+
+  void checkProgress(ZuiRenderBackend& renderer, RenderTarget& target) {
+    constexpr float pi = std::numbers::pi_v<float>;
+    RingNode ring;
+    RingStyle style{.fill = rgba(1, 0, 0, 1), .track = rgba(0, 1, 0, 0.5F), .thickness = 4, .progress = 0.25F};
+    ring.setStyle(style);
+    const CustomDrawContext context{
+        .transform = Mat3::translation(6, 9), .opacity = 0.5F, .width = 40, .height = 32,
+    };
+    TEST_CHECK(renderer.beginFrame(target));
+    ring.draw(renderer, context);
+    renderer.endFrame(target);
+    TEST_CHECK(commands.size() == 4 && commands.front().kind == AILUNIA_ZUI_COMMAND_PUSH);
+    TEST_CHECK(commands[0].transform[4] == 6 && commands[0].transform[5] == 9);
+    const auto& track = commands[1];
+    const auto& fill = commands[2];
+    TEST_CHECK(track.kind == AILUNIA_ZUI_COMMAND_ARC && track.arc_angles[1] == 2 * pi);
+    TEST_CHECK(track.edge.g == 1 && track.edge.a == 0.25F && track.edge_width == 4);
+    TEST_CHECK(fill.kind == AILUNIA_ZUI_COMMAND_ARC && fill.flags & AILUNIA_ZUI_FLAG_ROUND_CAP);
+    TEST_CHECK(fill.arc_angles[0] == -pi / 2 && fill.arc_angles[1] == pi / 2);
+    TEST_CHECK(fill.rect.width == 40 && fill.rect.height == 32 && fill.edge.a == 0.5F);
+    style.progress = 0;
+    ring.setStyle(style);
+    TEST_CHECK(renderer.beginFrame(target));
+    ring.draw(renderer, context);
+    renderer.endFrame(target);
+    TEST_CHECK(commands.size() == 3 && commands[1].edge.g == 1);
+
+    TEST_CHECK(renderer.beginFrame(target));
+    renderer.drawSpinner(60, 40, 24, 24, {.color = rgba(0, 0, 1, 1)}, context.transform);
+    renderer.endFrame(target);
+    TEST_CHECK(commands.size() > 4 && commands[0].transform[5] == 9);
+    TEST_CHECK(commands[1].kind == AILUNIA_ZUI_COMMAND_ARC && commands[1].arc_angles[1] == 2 * pi);
+    TEST_CHECK(commands[2].edge.a > commands[commands.size() - 2].edge.a);
+    TEST_CHECK(commands.back().kind == AILUNIA_ZUI_COMMAND_POP);
+  }
 
   void checkFractionalViewport(ZuiRenderBackend& renderer) {
     WaylandConnection connection;
@@ -175,5 +213,6 @@ int main() {
   TEST_CHECK(!renderer.uploadGlyphBitmap(1025, 1, pixels.data(), 1025 * 4));
   renderer.drawFullscreenTint(white);
   renderer.endFrame(target);
+  checkProgress(renderer, target);
   checkFractionalViewport(renderer);
 }

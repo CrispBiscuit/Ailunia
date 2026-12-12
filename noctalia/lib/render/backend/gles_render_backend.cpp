@@ -6,9 +6,12 @@
 #include "render/core/shader_program.h"
 #include "render/core/texture_manager.h"
 #include "render/gl_shared_context.h"
+#include "render/programs/ring_program.h"
 #include "render/render_target.h"
+#include "render/scene/custom_draw_node.h"
 
 #include <GLES2/gl2.h>
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <chrono>
@@ -598,6 +601,15 @@ void GlesRenderBackend::drawGlyph(const RenderGlyphDraw& draw) {
   m_glyphProgram.draw(
       draw.texture, draw.surfaceWidth, draw.surfaceHeight, draw.width, draw.height, draw.u0, draw.v0, draw.u1, draw.v1,
       draw.opacity, draw.transform
+  );
+}
+
+void GlesRenderBackend::drawRing(const CustomDrawContext& context, const RingStyle& style) {
+  auto& program = extension<RingProgram>();
+  program.ensureInitialized();
+  program.draw(
+      context.surfaceWidth, context.surfaceHeight, context.width, context.height,
+      std::min(context.pixelScaleX, context.pixelScaleY), style, context.transform
   );
 }
 

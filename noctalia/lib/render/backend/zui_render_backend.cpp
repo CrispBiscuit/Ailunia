@@ -2,6 +2,7 @@
 
 #include "core/log.h"
 #include "render/render_target.h"
+#include "render/scene/custom_draw_node.h"
 
 #include <algorithm>
 #include <bit>
@@ -9,12 +10,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <numbers>
 #include <wayland-client.h>
 
 namespace {
 
   constexpr Logger kLog("zui");
   constexpr Color kWhite = rgba(1.0F, 1.0F, 1.0F, 1.0F);
+  constexpr float kTurn = 2.0F * std::numbers::pi_v<float>;
   constexpr std::uint64_t kPictureBudget = 192ULL << 20U;
   constexpr std::uint64_t kTrimIntervalNs = 5'000'000'000ULL;
 
@@ -656,16 +659,56 @@ void ZuiRenderBackend::drawGlyph(const RenderGlyphDraw& draw) {
   popGroup();
 }
 
+void ZuiRenderBackend::appendArc(
+    float width, float height, float thickness, Color color, float start, float sweep, bool roundCap
+) {
+  if (color.a <= 0.0F || sweep <= 0.0F) {
+    return;
+  }
+  ailunia_zui_command command{};
+  command.kind = AILUNIA_ZUI_COMMAND_ARC;
+  command.tag = nextTag();
+  command.rect = {0.0F, 0.0F, width, height};
+  command.edge = toAbiColor(color);
+  command.edge_width = thickness;
+  command.opacity = 1.0F;
+  command.arc_angles[0] = start;
+  command.arc_angles[1] = sweep;
+  command.flags = roundCap ? AILUNIA_ZUI_FLAG_ROUND_CAP : 0;
+  append(command);
+}
+
+void ZuiRenderBackend::drawRing(const CustomDrawContext& context, const RingStyle& style) {
+  if (m_target == nullptr || context.width <= 0 || context.height <= 0 || style.thickness <= 0) {
+    return;
+  }
+  pushTransform(context.transform);
+  appendArc(context.width, context.height, style.thickness, style.track, 0.0F, kTurn, false);
+  appendArc(context.width, context.height, style.thickness, style.fill, -kTurn * 0.25F, kTurn * style.progress, true);
+  popGroup();
+}
+
 void ZuiRenderBackend::drawSpinner(
-    float surfaceWidth, float surfaceHeight, float width, float height, const SpinnerStyle& style,
+    float, float, float width, float height, const SpinnerStyle& style,
     const Mat3& transform
 ) {
-  (void)surfaceWidth;
-  (void)surfaceHeight;
-  (void)width;
-  (void)height;
-  (void)style;
-  (void)transform;
+  if (m_target == nullptr || width <= 0 || height <= 0 || style.color.a <= 0) {
+    return;
+  }
+  // The node rotates the whole group. The path masks only depend on the spinner's geometry.
+  constexpr int segments = 20;
+  constexpr float step = kTurn * 0.74F / segments;
+  const float thickness = std::max(0.5F, style.thickness);
+  pushTransform(transform);
+  Color color = style.color;
+  color.a *= 0.12F;
+  appendArc(width, height, thickness, color, 0.0F, kTurn, false);
+  for (int i = 0; i < segments; ++i) {
+    const float position = (static_cast<float>(i) + 0.5F) / segments;
+    color.a = style.color.a * (0.08F + 0.80F * std::pow(1.0F - position, 0.72F));
+    appendArc(width, height, thickness, color, -static_cast<float>(i + 1) * step, step, i == 0);
+  }
+  popGroup();
 }
 
 void ZuiRenderBackend::drawFullscreenTexture(TextureId texture, bool flipY) {

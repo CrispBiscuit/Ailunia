@@ -6,8 +6,7 @@
  * flat command array per surface per frame and the shim turns it into a zui
  * scene. See docs/03-architecture.md ("边界规则").
  *
- * Status: M0 (ABI v1). Only boxes and group push/pop are implemented so far;
- * picture/glyph/path commands are reserved and return UNSUPPORTED.
+ * ARC describes a clockwise, stroked circle segment inscribed in rect.
  */
 
 #ifndef AILUNIA_ZUI_H
@@ -39,11 +38,13 @@ extern "C" {
 #define AILUNIA_ZUI_COMMAND_PATH 6u
 /* Destination-out picture: alpha coverage is removed from the target. */
 #define AILUNIA_ZUI_COMMAND_ERASE 7u
+#define AILUNIA_ZUI_COMMAND_ARC 8u
 
 /* Command flags. */
 #define AILUNIA_ZUI_FLAG_HAS_CLIP 1u
 #define AILUNIA_ZUI_FLAG_HAS_EDGE 2u
 #define AILUNIA_ZUI_FLAG_FLIP_Y 4u
+#define AILUNIA_ZUI_FLAG_ROUND_CAP 8u
 
 /* Fill kinds for BOX. */
 #define AILUNIA_ZUI_FILL_SOLID 0u
@@ -140,7 +141,10 @@ typedef struct ailunia_zui_command {
   uint32_t fill_kind; /* BOX: SOLID or LINEAR */
   uint32_t stop_count; /* BOX gradient: 2..4 */
   float gradient_angle;
-  float stop_position[4];
+  union {
+    float stop_position[4];
+    float arc_angles[2]; /* ARC: start and positive sweep in radians, starting at the right */
+  };
   ailunia_zui_color stop_color[4];
   uint32_t fit; /* PICTURE: FILL/COVER/CONTAIN */
   char key[40]; /* PICTURE: NUL-terminated zui picture key */
