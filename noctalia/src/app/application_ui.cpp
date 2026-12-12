@@ -938,6 +938,8 @@ void Application::initBarDockAndLayout() {
   m_trayMenu.initialize(m_wayland, &m_configService, m_trayService.get(), &m_renderContext);
   m_trayMenu.setClosedCallback([this] { m_bar.reevaluateAutoHideAfterPopup(); });
 
+  // App icons and names must not rely on an unrelated widget's next tick.
+  m_desktopEntryPollSource.setChangeCallback([this] { m_bar.refresh(); });
   m_bar.initialize({
       .platform = m_compositorPlatform,
       .config = m_configService,

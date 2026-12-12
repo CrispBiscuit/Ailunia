@@ -388,6 +388,7 @@ void PluginWidget::doLayout(Renderer& renderer, float containerWidth, float cont
     m_reconciler.setTextDefaults(labelFontFamily(), labelFontWeight());
     m_reconciler.setColorDefaults(widgetForegroundOr(fallback), widgetIconColorOr(fallback));
     m_reconciler.reconcile(*m_uiHost, *m_tree, renderer);
+    applyCommonGlyphVisibility();
     m_uiHost->layout(renderer);
     if (m_area) {
       m_area->setSize(m_uiHost->width(), m_uiHost->height());
