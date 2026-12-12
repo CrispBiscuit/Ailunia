@@ -1130,8 +1130,23 @@ noctalia_core_dep = declare_dependency(
   sources: _protocol_headers,
 )
 
+# Keep dispatch, timer and polling code on neighbouring pages. Probe the
+# actual linker script option so other linkers keep their default layout.
+_shell_link_args = []
+_shell_link_depends = []
+if get_option('buildtype') == 'release' and not sanitize and cpp.get_linker_id() == 'ld.bfd'
+  _idle_sections = 'src/app/idle-sections.ld'
+  _idle_order = '-Wl,--section-ordering-file=' + (meson.current_source_dir() / _idle_sections)
+  if cpp.has_link_argument(_idle_order)
+    _shell_link_args += [_idle_order]
+    _shell_link_depends += files(_idle_sections)
+  endif
+endif
+
 noctalia_exe = executable('ailunia',
   sources: files('src/main.cpp') + _protocol_headers,
+  link_args: _shell_link_args,
+  link_depends: _shell_link_depends,
   dependencies: _noctalia_dependencies + [noctalia_ui_codecs_dep],
   include_directories: _noctalia_inc,
   cpp_args: _noctalia_cpp_args,
