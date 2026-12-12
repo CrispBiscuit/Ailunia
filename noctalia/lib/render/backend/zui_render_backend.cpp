@@ -59,6 +59,23 @@ namespace {
     return ailunia_zui_color{color.r, color.g, color.b, color.a};
   }
 
+  void setImageFit(const RenderImageDraw& draw, ZuiPicture& picture, ailunia_zui_command& command) {
+    if (draw.fitMode == RenderImageFitMode::Repeat && draw.textureWidth > 0 && draw.textureHeight > 0
+        && std::isfinite(draw.textureWidth) && std::isfinite(draw.textureHeight)) {
+      // The atlas may store fewer pixels than the original source. Keep
+      // the logical period independent of that storage and of output scale.
+      picture.key.insert(0, 1, 'r');
+      picture.sampling = ZuiPicture::Sampling::Repeat;
+      command.fit = AILUNIA_ZUI_FIT_REPEAT;
+      command.clip.width = draw.textureWidth;
+      command.clip.height = draw.textureHeight;
+      return;
+    }
+    command.fit = draw.fitMode == RenderImageFitMode::Cover
+        ? AILUNIA_ZUI_FIT_COVER
+        : (draw.fitMode == RenderImageFitMode::Contain ? AILUNIA_ZUI_FIT_CONTAIN : AILUNIA_ZUI_FIT_FILL);
+  }
+
   class ZuiFramebuffer final : public RenderFramebuffer {
   public:
     ZuiFramebuffer(
@@ -183,7 +200,9 @@ bool ZuiRenderBackend::usePicture(const ZuiPicture& picture) {
   std::vector<std::uint8_t> scratch;
   const auto* pixels = picture.rgbaPixels(scratch);
   if (!pixels) return false;
-  const auto upload = picture.exactExtent ? ailunia_zui_picture_exact : ailunia_zui_picture;
+  auto upload = ailunia_zui_picture;
+  if (picture.sampling == ZuiPicture::Sampling::Exact) upload = ailunia_zui_picture_exact;
+  if (picture.sampling == ZuiPicture::Sampling::Repeat) upload = ailunia_zui_picture_repeat;
   const int status = upload(
       handle, picture.key.c_str(), static_cast<std::uint32_t>(picture.source->width),
       static_cast<std::uint32_t>(picture.source->height), pixels
@@ -723,17 +742,20 @@ void ZuiRenderBackend::drawImage(const RenderImageDraw& draw) {
   const bool neutral = !draw.monochromeTint && draw.tint.r == draw.tint.g && draw.tint.g == draw.tint.b;
   const auto tint = neutral ? kWhite : rgba(draw.tint.r, draw.tint.g, draw.tint.b);
   auto picture = m_textures.picture(draw.texture, tint, mode, neutral || draw.monochromeTint ? 1 : draw.saturation);
+  if (!picture) return;
+  ailunia_zui_command command{};
+  setImageFit(draw, *picture, command);
   // At magnification a bucket's unused texels can bleed across the right
   // and bottom edges. A wallpaper that fits needs no mipmaps. Give that
   // revision its own extent, separate from minified previews of the image.
-  if (m_canReleaseSwapchain && picture
+  if (m_canReleaseSwapchain && picture->sampling == ZuiPicture::Sampling::Atlas
       && std::max(picture->source->width, picture->source->height) <= ZuiTextureData::kLargestAtlasSide
       && static_cast<unsigned>(picture->source->width) <= m_target->width()
       && static_cast<unsigned>(picture->source->height) <= m_target->height()) {
     picture->key.insert(0, 1, 'w');
-    picture->exactExtent = true;
+    picture->sampling = ZuiPicture::Sampling::Exact;
   }
-  if (!picture.has_value() || !usePicture(*picture)) {
+  if (!usePicture(*picture)) {
     if (traceLayers() && m_recordingLayer != 0) {
       kLog.info("layer drawImage picture missing tex={}", draw.texture.value());
     }
@@ -742,7 +764,6 @@ void ZuiRenderBackend::drawImage(const RenderImageDraw& draw) {
 
   pushTransform(draw.transform);
 
-  ailunia_zui_command command{};
   command.kind = AILUNIA_ZUI_COMMAND_PICTURE;
   command.tag = nextTag();
   command.rect = ailunia_zui_rect{0.0F, 0.0F, draw.width, draw.height};
@@ -753,9 +774,6 @@ void ZuiRenderBackend::drawImage(const RenderImageDraw& draw) {
     command.tone[0] = draw.saturation;
     command.tone[1] = draw.tint.r;
   }
-  command.fit = draw.fitMode == RenderImageFitMode::Cover
-      ? AILUNIA_ZUI_FIT_COVER
-      : (draw.fitMode == RenderImageFitMode::Contain ? AILUNIA_ZUI_FIT_CONTAIN : AILUNIA_ZUI_FIT_FILL);
   if (draw.scrim.enabled && draw.width > 0 && draw.height > 0) {
     command.flags |= AILUNIA_ZUI_FLAG_HAS_SCRIM;
     command.gradient_angle = gradientAngle(draw.scrim.direction);
@@ -803,22 +821,21 @@ void ZuiRenderBackend::drawEraseImage(const RenderImageDraw& draw) {
     // Offscreen layer textures cannot be sampled by an erase draw.
     return;
   }
-  const auto picture = m_textures.picture(draw.texture, draw.tint);
-  if (!picture.has_value() || !usePicture(*picture)) {
+  auto picture = m_textures.picture(draw.texture, draw.tint);
+  if (!picture) return;
+  ailunia_zui_command command{};
+  setImageFit(draw, *picture, command);
+  if (!usePicture(*picture)) {
     return;
   }
 
   pushTransform(draw.transform);
 
-  ailunia_zui_command command{};
   command.kind = AILUNIA_ZUI_COMMAND_ERASE;
   command.tag = nextTag();
   command.rect = ailunia_zui_rect{0.0F, 0.0F, draw.width, draw.height};
   command.radii = ailunia_zui_radii{draw.radius, draw.radius, draw.radius, draw.radius};
   command.opacity = draw.opacity;
-  command.fit = draw.fitMode == RenderImageFitMode::Cover
-      ? AILUNIA_ZUI_FIT_COVER
-      : (draw.fitMode == RenderImageFitMode::Contain ? AILUNIA_ZUI_FIT_CONTAIN : AILUNIA_ZUI_FIT_FILL);
   copyKey(command.key, sizeof(command.key), picture->key);
   append(command);
 
@@ -1173,10 +1190,11 @@ void ZuiRenderBackend::replayLayer(const Layer& layer, const Mat3& transform, fl
         layer.quads.size(), layer.blur, alpha
     );
   }
+  bool missingRepeat = false;
   for (const auto& picture : layer.pictures) {
-    // zui skips missing keys. Keep the other items visible and retry the
-    // missing picture on the next replay, even under temporary atlas pressure.
-    (void)usePicture(picture);
+    if (!usePicture(picture) && picture.sampling == ZuiPicture::Sampling::Repeat) {
+      missingRepeat = true;
+    }
   }
   Mat3 world = transform;
   if (flipY) {
@@ -1217,6 +1235,13 @@ void ZuiRenderBackend::replayLayer(const Layer& layer, const Mat3& transform, fl
 
   std::uint32_t quadBase = currentQuadCount();
   for (ailunia_zui_command command : layer.commands) {
+    // A repeat command requires a matching sampler. Keep the rest of the
+    // layer visible under slot pressure and retry missing keys on replay.
+    if (missingRepeat && command.fit == AILUNIA_ZUI_FIT_REPEAT
+        && (command.kind == AILUNIA_ZUI_COMMAND_PICTURE || command.kind == AILUNIA_ZUI_COMMAND_ERASE)
+        && ailunia_zui_picture_present(m_target->handle(), command.key) != 1) {
+      continue;
+    }
     if (command.kind == AILUNIA_ZUI_COMMAND_GLYPHS || command.kind == AILUNIA_ZUI_COMMAND_PATH) {
       const std::uint32_t count = command.quad_count;
       const std::uint32_t start = command.quad_offset;

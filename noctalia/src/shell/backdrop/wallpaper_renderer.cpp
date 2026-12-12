@@ -46,7 +46,8 @@ void WallpaperRenderer::makeCurrent() {
 }
 
 void WallpaperRenderer::resize(
-    std::uint32_t bufferWidth, std::uint32_t bufferHeight, std::uint32_t logicalWidth, std::uint32_t logicalHeight
+    std::uint32_t bufferWidth, std::uint32_t bufferHeight, std::uint32_t logicalWidth, std::uint32_t logicalHeight,
+    float bufferScale
 ) {
   if (bufferWidth == 0 || bufferHeight == 0) {
     return;
@@ -68,8 +69,40 @@ void WallpaperRenderer::resize(
   m_bufferHeight = bufferHeight;
   m_logicalWidth = logicalWidth;
   m_logicalHeight = logicalHeight;
+  m_bufferScale = bufferScale;
 
   m_backend->setViewport(bufferWidth, bufferHeight);
+}
+
+void WallpaperRenderer::drawCurrentWallpaper() {
+  // Center and Repeat use logical pixels. GLES maps these through its viewport.
+  // Recorded layers use pixels, so scale once before the compositor crops the
+  // rounded buffer to logical size times the exact fractional output scale.
+  const auto sw = static_cast<float>(m_logicalWidth);
+  const auto sh = static_cast<float>(m_logicalHeight);
+  const auto transform =
+      m_backend->supportsCustomPrograms() ? Mat3::identity() : Mat3::scale(m_bufferScale, m_bufferScale);
+  const WallpaperLayer from{.texture = m_tex1, .imageWidth = m_imgW1, .imageHeight = m_imgH1};
+  const WallpaperLayer to{.texture = m_tex2, .imageWidth = m_imgW2, .imageHeight = m_imgH2};
+
+  drawWallpaper(
+      *m_backend,
+      WallpaperDrawParams{
+          .transition = m_transition,
+          .from = from,
+          .to = m_tex2.valid() ? to : from,
+          .surfaceWidth = sw,
+          .surfaceHeight = sh,
+          .quadWidth = sw,
+          .quadHeight = sh,
+          .progress = m_tex2.valid() ? m_progress : 0.0F,
+          .fillMode = static_cast<float>(m_fillMode),
+          .params = m_params,
+          .fillColor = m_fillColor,
+          .transform = transform,
+          .span = m_span,
+      }
+  );
 }
 
 void WallpaperRenderer::render() {
@@ -83,31 +116,7 @@ void WallpaperRenderer::render() {
   m_backend->setViewport(m_bufferWidth, m_bufferHeight);
   m_backend->clear(rgba(0.0F, 0.0F, 0.0F, 1.0F));
   m_backend->setBlendMode(RenderBlendMode::StraightAlpha);
-
-  auto sw = static_cast<float>(m_logicalWidth);
-  auto sh = static_cast<float>(m_logicalHeight);
-
-  // If no second texture, just draw the first using fade at progress 0
-  TextureId tex2 = (m_tex2 != 0) ? m_tex2 : m_tex1;
-  float progress = (m_tex2 != 0) ? m_progress : 0.0F;
-
-  drawWallpaper(
-      *m_backend,
-      WallpaperDrawParams{
-          .transition = m_transition,
-          .from =
-              {.kind = WallpaperSourceKind::Image, .texture = m_tex1, .imageWidth = m_imgW1, .imageHeight = m_imgH1},
-          .to = {.kind = WallpaperSourceKind::Image, .texture = tex2, .imageWidth = m_imgW2, .imageHeight = m_imgH2},
-          .surfaceWidth = sw,
-          .surfaceHeight = sh,
-          .quadWidth = sw,
-          .quadHeight = sh,
-          .progress = progress,
-          .fillMode = static_cast<float>(m_fillMode),
-          .params = m_params,
-          .fillColor = m_fillColor,
-      }
-  );
+  drawCurrentWallpaper();
 
   float ms = elapsedSince(drawStart);
   logSlowOperation(
@@ -150,33 +159,7 @@ void WallpaperRenderer::renderToFramebuffer(const RenderFramebuffer& target) {
   }
   m_backend->clear(rgba(0.0F, 0.0F, 0.0F, 1.0F));
   m_backend->setBlendMode(RenderBlendMode::StraightAlpha);
-
-  // Recorded commands cover the layer in pixels, with scaling on replay.
-  // The GLES wallpaper shader uses logical sizes for Center and Repeat.
-  const bool customShader = m_backend->supportsCustomPrograms();
-  const auto sw = static_cast<float>(customShader ? m_logicalWidth : target.width());
-  const auto sh = static_cast<float>(customShader ? m_logicalHeight : target.height());
-
-  TextureId tex2 = (m_tex2 != 0) ? m_tex2 : m_tex1;
-  float progress = (m_tex2 != 0) ? m_progress : 0.0F;
-
-  drawWallpaper(
-      *m_backend,
-      WallpaperDrawParams{
-          .transition = m_transition,
-          .from =
-              {.kind = WallpaperSourceKind::Image, .texture = m_tex1, .imageWidth = m_imgW1, .imageHeight = m_imgH1},
-          .to = {.kind = WallpaperSourceKind::Image, .texture = tex2, .imageWidth = m_imgW2, .imageHeight = m_imgH2},
-          .surfaceWidth = sw,
-          .surfaceHeight = sh,
-          .quadWidth = sw,
-          .quadHeight = sh,
-          .progress = progress,
-          .fillMode = static_cast<float>(m_fillMode),
-          .params = m_params,
-          .fillColor = m_fillColor,
-      }
-  );
+  drawCurrentWallpaper();
   float ms = elapsedSince(drawStart);
   logSlowOperation(
       kLog, ms, "wallpaper framebuffer draw took {:.1F}ms ({}x{} logical, {}x{} buffer)", ms, m_logicalWidth,
@@ -293,7 +276,8 @@ std::unique_ptr<RenderFramebuffer> WallpaperRenderer::createFramebuffer(std::uin
 
 void WallpaperRenderer::setTransitionState(
     TextureId tex1, TextureId tex2, float imgW1, float imgH1, float imgW2, float imgH2, float progress,
-    WallpaperTransition transition, WallpaperFillMode fillMode, const TransitionParams& params
+    WallpaperTransition transition, WallpaperFillMode fillMode, const TransitionParams& params,
+    const WallpaperSpanParams& span
 ) {
   m_tex1 = tex1;
   m_tex2 = tex2;
@@ -305,6 +289,7 @@ void WallpaperRenderer::setTransitionState(
   m_transition = transition;
   m_fillMode = fillMode;
   m_params = params;
+  m_span = span;
 }
 
 void WallpaperRenderer::cleanup() {
@@ -327,4 +312,5 @@ void WallpaperRenderer::cleanup() {
   m_bufferHeight = 0;
   m_logicalWidth = 0;
   m_logicalHeight = 0;
+  m_bufferScale = 1.0F;
 }

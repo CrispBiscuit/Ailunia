@@ -53,6 +53,9 @@ enum class RenderImageFitMode : std::uint8_t {
   Stretch,
   Cover,
   Contain,
+  // The generic wallpaper and erase paths pass the logical tile size in
+  // textureWidth/Height. The native GLES wallpaper program uses GL_REPEAT.
+  Repeat,
 };
 
 struct RenderImageDraw {

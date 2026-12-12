@@ -27,12 +27,13 @@ enum class ZuiTint { Multiply, LuminanceMask, AlphaMask };
 
 // No extra pixel buffer per tint. Materialize only on an atlas miss.
 struct ZuiPicture {
+  enum class Sampling { Atlas, Exact, Repeat };
   std::string key;
   std::shared_ptr<const ZuiTextureData> source;
   Color tint = rgba(1, 1, 1, 1);
   ZuiTint mode = ZuiTint::Multiply;
   float saturation = 1;
-  bool exactExtent = false;
+  Sampling sampling = Sampling::Atlas;
   [[nodiscard]] const std::uint8_t* rgbaPixels(std::vector<std::uint8_t>& scratch) const;
 };
 

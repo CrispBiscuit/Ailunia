@@ -4,6 +4,8 @@
 #include "render/scene/ring_node.h"
 #include "render/text/cairo_text_renderer.h"
 #include "shell/render/graph_node.h"
+#include "shell/render/programs/wallpaper_program.h"
+#include "shell/render/wallpaper_mask_node.h"
 #include "tests/test_check.h"
 #include "ui/controls/image.h"
 #include "ui/palette.h"
@@ -27,6 +29,7 @@ namespace {
   std::unordered_map<std::string, Pixel> atlas;
   unsigned uploads = 0;
   unsigned exactUploads = 0;
+  unsigned repeatUploads = 0;
   bool rejectUpload = false;
   unsigned liveCanvases = 0;
   uint64_t atlasGeneration = 0;
@@ -227,6 +230,107 @@ namespace {
     renderer.drawImage(draw);
     renderer.endFrame(target);
     TEST_CHECK(atlas.size() == 1 && atlas.begin()->second == blue);
+    textures.unload(image);
+    TEST_CHECK(renderer.beginFrame(target));
+    renderer.drawFullscreenTint(rgba(0, 0, 0));
+    renderer.endFrame(target);
+    TEST_CHECK(atlas.empty());
+  }
+
+  void checkWallpaperProjection(ZuiRenderBackend& renderer, RenderTarget& target) {
+    auto& textures = renderer.textureManager();
+    constexpr Pixel pixel{72, 36, 18, 128};
+    auto image = textures.loadFromRgba(pixel.data(), 1, 1);
+    // The one-pixel copy represents a larger image in logical coordinates.
+    WallpaperDrawParams wallpaper{
+        .from = {.texture = image.id, .imageWidth = 17, .imageHeight = 13},
+        .surfaceWidth = 60, .surfaceHeight = 40, .quadWidth = 60, .quadHeight = 40,
+        .fillColor = rgba(0, 0, 0, 0),
+    };
+    WallpaperMaskDrawParams mask{
+        .texture = image.id, .surfaceWidth = 24, .surfaceHeight = 14,
+        .surfaceOffsetX = 9, .surfaceOffsetY = 7, .outputWidth = 60, .outputHeight = 40,
+        .imageWidth = 17, .imageHeight = 13,
+    };
+    WallpaperMaskNode node;
+    auto project = [&](WallpaperFillMode mode) {
+      wallpaper.fillMode = mask.fillMode = static_cast<float>(mode);
+      node.setParams(mask);
+      TEST_CHECK(renderer.beginFrame(target));
+      drawWallpaper(renderer, wallpaper);
+      node.draw(renderer, {});
+      renderer.endFrame(target);
+      TEST_CHECK(commands.size() == 6);
+      TEST_CHECK(commands[1].kind == AILUNIA_ZUI_COMMAND_PICTURE && commands[4].kind == AILUNIA_ZUI_COMMAND_ERASE);
+      TEST_CHECK(commands[1].fit == commands[4].fit);
+      TEST_CHECK(commands[0].transform[4] - commands[3].transform[4] == mask.surfaceOffsetX);
+      TEST_CHECK(commands[0].transform[5] - commands[3].transform[5] == mask.surfaceOffsetY);
+      TEST_CHECK(commands[1].rect.width == commands[4].rect.width);
+      TEST_CHECK(commands[1].rect.height == commands[4].rect.height);
+    };
+    project(WallpaperFillMode::Center);
+    TEST_CHECK(commands[0].transform[4] == 21.5F && commands[0].transform[5] == 13.5F);
+    TEST_CHECK(commands[1].rect.width == 17 && commands[1].rect.height == 13);
+    const std::string regularKey = commands[1].key;
+    project(WallpaperFillMode::Repeat);
+    TEST_CHECK(repeatUploads == 1 && commands[1].fit == AILUNIA_ZUI_FIT_REPEAT);
+    TEST_CHECK(commands[1].key != regularKey && std::string_view(commands[4].key) == commands[1].key);
+    TEST_CHECK(commands[1].clip.width == 17 && commands[4].clip.height == 13);
+    TEST_CHECK(commands[1].rect.width == 60 && commands[1].rect.height == 40);
+    // Neither the number of tiles nor the period is part of the upload key.
+    wallpaper.from.imageWidth = mask.imageWidth = 1;
+    wallpaper.from.imageHeight = mask.imageHeight = 1;
+    project(WallpaperFillMode::Repeat);
+    TEST_CHECK(repeatUploads == 1 && commands[1].clip.width == 1 && commands[4].clip.height == 1);
+    project(WallpaperFillMode::Span);
+    TEST_CHECK(commands[1].fit == AILUNIA_ZUI_FIT_COVER && commands[1].rect.width == 60);
+    wallpaper.span = mask.span = {.offsetX = 60, .offsetY = 8, .monitorWidth = 60, .monitorHeight = 40,
+                                  .totalWidth = 120, .totalHeight = 48};
+    project(WallpaperFillMode::Span);
+    TEST_CHECK(commands[1].rect.width == 120 && commands[1].rect.height == 48);
+    TEST_CHECK(commands[0].transform[4] == -60 && commands[0].transform[5] == -8);
+    // At mid-fade the upper opaque layer already attenuates the lower one.
+    // If one image is translucent it must be composited below the opaque one.
+    auto fade = wallpaper;
+    fade.fillMode = static_cast<float>(WallpaperFillMode::Crop);
+    fade.to = {.kind = WallpaperSourceKind::Color, .color = rgba(0, 1, 0, 1)};
+    auto renderFade = [&](float progress) {
+      TEST_CHECK(renderer.beginFrame(target));
+      fade.progress = progress;
+      drawWallpaper(renderer, fade);
+      renderer.endFrame(target);
+    };
+    renderFade(0);
+    TEST_CHECK(commands.size() == 3 && commands[1].opacity == 1);
+    renderFade(0.5F);
+    TEST_CHECK(commands.size() == 4 && commands[1].opacity == 1 && commands[3].fill.a == 0.5F);
+    std::swap(fade.from, fade.to);
+    renderFade(0.25F);
+    TEST_CHECK(commands.size() == 4 && commands[1].opacity == 1 && commands[3].fill.a == 0.75F);
+    renderFade(1);
+    TEST_CHECK(commands.size() == 3 && commands[1].opacity == 1);
+    fade.from = fade.to;
+    fade.fillMode = static_cast<float>(WallpaperFillMode::Center);
+    renderFade(0.25F);
+    TEST_CHECK(commands.size() == 6 && commands[1].opacity == 0.75F && commands[4].opacity == 0.25F);
+    auto layer = renderer.createFramebuffer(60, 40);
+    wallpaper.fillMode = static_cast<float>(WallpaperFillMode::Repeat);
+    TEST_CHECK(renderer.beginFrame(target));
+    renderer.bindFramebuffer(*layer);
+    drawWallpaper(renderer, wallpaper);
+    renderer.drawFullscreenTint(rgba(0, 1, 0));
+    renderer.bindDefaultFramebuffer();
+    renderer.endFrame(target);
+    atlas.clear();
+    for (bool reject : {true, false}) {
+      rejectUpload = reject;
+      TEST_CHECK(renderer.beginFrame(target));
+      renderer.drawFullscreenTexture(layer->colorTexture(), false);
+      renderer.endFrame(target);
+      TEST_CHECK(std::ranges::count(commands, AILUNIA_ZUI_COMMAND_PICTURE, &ailunia_zui_command::kind) == !reject);
+      TEST_CHECK(std::ranges::count(commands, AILUNIA_ZUI_COMMAND_BOX, &ailunia_zui_command::kind) == 1);
+    }
+    layer.reset();
     textures.unload(image);
     TEST_CHECK(renderer.beginFrame(target));
     renderer.drawFullscreenTint(rgba(0, 0, 0));
@@ -531,6 +635,11 @@ extern "C" {
     ++exactUploads;
     return __wrap_ailunia_zui_picture(ctx, key, w, h, data);
   }
+  int32_t __wrap_ailunia_zui_picture_repeat(ailunia_zui* ctx, const char* key, uint32_t w, uint32_t h, const uint8_t* data) {
+    TEST_CHECK(key[0] == 'r' && w == 1 && h == 1);
+    ++repeatUploads;
+    return __wrap_ailunia_zui_picture(ctx, key, w, h, data);
+  }
   void __wrap_ailunia_zui_picture_drop(ailunia_zui*, const char* key) { atlas.erase(key); }
   uint64_t __wrap_ailunia_zui_now_ns() { return 1; }
   int32_t __wrap_ailunia_zui_glyph_page(ailunia_zui*, int, uint32_t* page) {
@@ -633,6 +742,7 @@ int main() {
   checkPictureLifetime(renderer, target);
   TEST_CHECK(releaseWhenIdle && exactUploads > 0);
   target.setReleaseSwapchainWhenIdle(false);
+  checkWallpaperProjection(renderer, target);
   checkCardShadow(renderer, target);
   TEST_CHECK(!releaseWhenIdle);
   checkIconMasks(renderer, target);

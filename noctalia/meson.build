@@ -1303,6 +1303,7 @@ if build_tests
                   '-Wl,--wrap=ailunia_zui_submit,--wrap=ailunia_zui_now_ns,--wrap=ailunia_zui_set_idle_release',
                   '-Wl,--wrap=ailunia_zui_picture,--wrap=ailunia_zui_picture_present,--wrap=ailunia_zui_picture_drop',
                   '-Wl,--wrap=ailunia_zui_picture_exact',
+                  '-Wl,--wrap=ailunia_zui_picture_repeat',
                   '-Wl,--wrap=ailunia_zui_glyph_page,--wrap=ailunia_zui_glyph_update'],
     )
     test('zui_commands', zui_commands_test)
