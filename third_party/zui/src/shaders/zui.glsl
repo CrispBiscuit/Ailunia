@@ -22,6 +22,7 @@ const uint none = 0xffffu;
 const uint kind_box = 0u;
 const uint kind_shadow = 1u;
 const uint kind_mask = 2u;
+const uint kind_picture = 3u;
 const uint kind_erase = 4u;
 const uint flag_gradient = 1u;
 const uint flag_colored = 2u;

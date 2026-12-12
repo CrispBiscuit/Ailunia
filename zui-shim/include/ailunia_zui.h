@@ -50,6 +50,7 @@ extern "C" {
 #define AILUNIA_ZUI_FLAG_FLIP_Y 4u
 #define AILUNIA_ZUI_FLAG_ROUND_CAP 8u
 #define AILUNIA_ZUI_FLAG_HAS_TONE 16u
+#define AILUNIA_ZUI_FLAG_HAS_SCRIM 32u
 
 /* Fill kinds for BOX. */
 #define AILUNIA_ZUI_FILL_SOLID 0u
@@ -139,13 +140,16 @@ typedef struct ailunia_zui_command {
   ailunia_zui_color edge;
   float edge_width;
   float opacity;
-  float transform[6]; /* PUSH: [a b c d e f] column-major 2x3 */
+  union {
+    float transform[6]; /* PUSH: [a b c d e f] column-major 2x3 */
+    float scrim_position[4]; /* PICTURE: use with HAS_SCRIM. May coexist with tone. */
+  };
   ailunia_zui_rect clip; /* PUSH: clip rectangle when FLAG_HAS_CLIP */
   float clip_radius;
   uint32_t flags;
   uint32_t fill_kind; /* BOX: SOLID or LINEAR */
-  uint32_t stop_count; /* BOX gradient: 2..4 */
-  float gradient_angle;
+  uint32_t stop_count; /* BOX gradient or PICTURE scrim: 2..4 */
+  float gradient_angle; /* Degrees clockwise from up */
   union {
     float stop_position[4];
     float arc_angles[2]; /* ARC: start and positive sweep in radians, starting at the right */

@@ -114,5 +114,9 @@ void main() {
     float light = dot(color.rgb, vec3(0.2126, 0.7152, 0.0722));
     vec2 tone = o.tone * swing;
     color.rgb = clamp(mix(vec3(light), color.rgb, tone.x) * tone.y, vec3(0.0), vec3(color.a));
+    if (o.kind == kind_picture && (o.flags & flag_gradient) != 0u) {
+        vec4 scrim = paint(o, size);
+        color.rgb = color.rgb * (1.0 - scrim.a) + color.a * scrim.rgb;
+    }
     result = color * alpha;
 }

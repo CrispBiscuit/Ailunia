@@ -110,6 +110,37 @@ namespace {
     TEST_CHECK(commands[4].tone[0] == 0 && commands[4].tone[1] == 0.5F);
     TEST_CHECK(commands[4].opacity == 0.125F && commands[5].opacity == 0.5F);
 
+    // The overlay belongs to this draw, not the atlas image. A picture can
+    // carry both a neutral tone and a four-stop scrim without aliasing them.
+    auto shaded = draw;
+    shaded.scrim = {
+        .direction = GradientDirection::Horizontal,
+        .stops = {{{0, rgba(0, 0, 0, 0.9F)}, {0.25F, rgba(0, 0, 0, 0.9F)},
+                   {0.9F, rgba(1, 1, 1, 0)}, {1, rgba(1, 1, 1, 0)}}},
+        .enabled = true,
+    };
+    TEST_CHECK(renderer.beginFrame(target));
+    renderer.drawImage(shaded);
+    renderer.endFrame(target);
+    TEST_CHECK(commands.size() == 4 && commands[1].key == key && uploads == 1);
+    const auto& pic = commands[1];
+    TEST_CHECK((pic.flags & AILUNIA_ZUI_FLAG_HAS_SCRIM) && (pic.flags & AILUNIA_ZUI_FLAG_HAS_TONE));
+    TEST_CHECK(pic.tone[0] == 0 && pic.tone[1] == 0.5F && pic.opacity == 0.125F);
+    TEST_CHECK(pic.gradient_angle == 90 && pic.stop_count == 4 && pic.scrim_position[1] == 0.25F);
+    TEST_CHECK(pic.stop_color[1].a == 0.9F && pic.stop_color[2].a == 0);
+    shaded.fitMode = RenderImageFitMode::Contain;
+    shaded.width = 36;
+    TEST_CHECK(renderer.beginFrame(target));
+    renderer.drawImage(shaded);
+    renderer.endFrame(target);
+    TEST_CHECK(commands[1].scrim_position[1] == 0 && commands[1].scrim_position[3] == 1.5F);
+    shaded.scrim.direction = GradientDirection::Vertical;
+    TEST_CHECK(renderer.beginFrame(target));
+    renderer.drawImage(shaded);
+    renderer.endFrame(target);
+    TEST_CHECK(commands[1].gradient_angle == 180 && commands[1].scrim_position[1] == 0.25F);
+    TEST_CHECK(atlas.size() == 1 && uploads == 1 && atlas.begin()->second == red);
+
     // Save the red revision in a nested layer, then reuse its slot for blue.
     auto inner = renderer.createFramebuffer(20, 18);
     auto outer = renderer.createFramebuffer(20, 18);

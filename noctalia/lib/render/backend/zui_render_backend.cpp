@@ -25,6 +25,12 @@ namespace {
   constexpr std::uint64_t kPictureBudget = 192ULL << 20U;
   constexpr std::uint64_t kTrimIntervalNs = 5'000'000'000ULL;
 
+  // zui measures clockwise from up. Noctalia gradients run left to right
+  // or top to bottom.
+  constexpr float gradientAngle(GradientDirection direction) {
+    return direction == GradientDirection::Horizontal ? 90.0F : 180.0F;
+  }
+
   bool traceLayers() {
     static const bool enabled = std::getenv("NOCTALIA_ZUI_LAYER_TRACE") != nullptr;
     return enabled;
@@ -656,8 +662,8 @@ void ZuiRenderBackend::drawRect(
   if (style.fillMode == FillMode::LinearGradient) {
     command.fill_kind = AILUNIA_ZUI_FILL_LINEAR;
     command.stop_count = static_cast<std::uint32_t>(std::min<std::size_t>(4, style.gradientStops.size()));
-    command.gradient_angle = style.gradientDirection == GradientDirection::Horizontal ? 0.0F : 90.0F;
-    for (std::size_t i = 0; i < style.gradientStops.size(); ++i) {
+    command.gradient_angle = gradientAngle(style.gradientDirection);
+    for (std::size_t i = 0; i < command.stop_count; ++i) {
       command.stop_position[i] = style.gradientStops[i].position;
       command.stop_color[i] = toAbiColor(style.gradientStops[i].color);
     }
@@ -736,6 +742,26 @@ void ZuiRenderBackend::drawImage(const RenderImageDraw& draw) {
   command.fit = draw.fitMode == RenderImageFitMode::Cover
       ? AILUNIA_ZUI_FIT_COVER
       : (draw.fitMode == RenderImageFitMode::Contain ? AILUNIA_ZUI_FIT_CONTAIN : AILUNIA_ZUI_FIT_FILL);
+  if (draw.scrim.enabled && draw.width > 0 && draw.height > 0) {
+    command.flags |= AILUNIA_ZUI_FLAG_HAS_SCRIM;
+    command.gradient_angle = gradientAngle(draw.scrim.direction);
+    command.stop_count = static_cast<std::uint32_t>(draw.scrim.stops.size());
+    // GLES uses coordinates in the original box. zui centers a smaller
+    // rectangle for contain, so move the stops into that fitted space.
+    float span = 1.0F;
+    if (draw.fitMode == RenderImageFitMode::Contain) {
+      const auto wide = draw.width / static_cast<float>(picture->source->width);
+      const auto high = draw.height / static_cast<float>(picture->source->height);
+      span = std::min(wide, high) / (draw.scrim.direction == GradientDirection::Horizontal ? wide : high);
+    }
+    float position = 0.0F;
+    for (std::size_t i = 0; i < draw.scrim.stops.size(); ++i) {
+      const auto& stop = draw.scrim.stops[i];
+      position = std::clamp(stop.position, position, 1.0F);
+      command.scrim_position[i] = (position - 0.5F) / std::max(span, 1.0e-6F) + 0.5F;
+      command.stop_color[i] = toAbiColor(stop.color);
+    }
+  }
   copyKey(command.key, sizeof(command.key), picture->key);
   append(command);
 

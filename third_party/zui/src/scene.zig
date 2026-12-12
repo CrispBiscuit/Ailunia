@@ -963,6 +963,7 @@ pub const Scene = struct {
             },
         }
         const slot = try s.put(if (p.erase) .erase else .picture, rect, p.alpha);
+        if (p.scrim) |g| try s.paint(slot, .{ .gradient = g });
         slot.radii = toHalf(p.radii);
         slot.texture = found.texture;
         slot.layer = found.layer;

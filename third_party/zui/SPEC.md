@@ -78,7 +78,10 @@ pub const Ease = struct { duration_ms: f32, curve: Curve };
 pub const Item = union(enum) {
     box: struct { rect: Rect, radii: [4]f32 = @splat(0), fill: Fill, edge: ?Edge = null, ease: ?Ease = null },
     shadow: struct { rect: Rect, radii: [4]f32 = @splat(0), shadow: Shadow, ease: ?Ease = null },
-    picture: struct { key: []const u8, rect: Rect, fit: Fit = .fill, radii: [4]f32 = @splat(0), alpha: f32 = 1, flip_y: bool = false },
+    picture: struct {
+        key: []const u8, rect: Rect, fit: Fit = .fill, radii: [4]f32 = @splat(0),
+        alpha: f32 = 1, flip_y: bool = false, scrim: ?Gradient = null, erase: bool = false,
+    },
     glyphs: struct { page: u32, quads: []const Quad, color: Color },
     path: Path,
 };

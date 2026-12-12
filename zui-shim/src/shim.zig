@@ -91,7 +91,7 @@ const CCommand = extern struct {
     edge: CColor,
     edge_width: f32,
     opacity: f32,
-    transform: [6]f32,
+    geometry: extern union { transform: [6]f32, scrim: [4]f32 },
     clip: CRect,
     clip_radius: f32,
     flags: u32,
@@ -123,6 +123,7 @@ const flag_has_edge: u32 = 2;
 const flag_flip_y: u32 = 4;
 const flag_round_cap: u32 = 8;
 const flag_has_tone: u32 = 16;
+const flag_has_scrim: u32 = 32;
 // Alpha glyph page tag (bit 31 is zui's colored-page flag).
 const alpha_page: u32 = 1 << 30;
 
@@ -139,7 +140,7 @@ comptime {
     std.debug.assert(@sizeOf(CQuad) == 32);
     std.debug.assert(@sizeOf(CCommand) == 280);
     std.debug.assert(@offsetOf(CCommand, "rect") == 8);
-    std.debug.assert(@offsetOf(CCommand, "transform") == 80);
+    std.debug.assert(@offsetOf(CCommand, "geometry") == 80);
     std.debug.assert(@offsetOf(CCommand, "clip") == 104);
     std.debug.assert(@offsetOf(CCommand, "flags") == 124);
     std.debug.assert(@offsetOf(CCommand, "fill_kind") == 128);
@@ -269,6 +270,23 @@ fn toEdge(color: CColor, width: f32, opacity: f32) zui.Edge {
     return .{ .color = .{ color.r, color.g, color.b, color.a * opacity }, .width = width };
 }
 
+fn linearGradient(
+    command: *const CCommand,
+    positions: *const [4]f32,
+    opacity: f32,
+    stops: *[4]zui.Stop,
+) zui.Gradient {
+    const count: usize = @min(command.stop_count, 4);
+    for (0..count) |i| {
+        const color = toColor(command.stop_color[i]);
+        stops[i] = .{
+            .color = .{ color[0], color[1], color[2], color[3] * opacity },
+            .position = positions[i],
+        };
+    }
+    return .{ .linear = .{ .angle_degrees = command.gradient_angle, .stops = stops[0..count] } };
+}
+
 fn addBox(scene: *zui.Scene, command: *const CCommand) void {
     const opacity = std.math.clamp(command.opacity, 0.0, 1.0);
     const edge: ?zui.Edge = if (command.flags & flag_has_edge != 0)
@@ -277,20 +295,9 @@ fn addBox(scene: *zui.Scene, command: *const CCommand) void {
         null;
 
     var fill: zui.Fill = toFill(command.fill, opacity);
+    var stops: [4]zui.Stop = undefined;
     if (command.fill_kind == fill_linear and command.stop_count >= 2) {
-        const count: usize = @min(command.stop_count, 4);
-        var stops: [4]zui.Stop = undefined;
-        for (0..count) |i| {
-            const color = toColor(command.stop_color[i]);
-            stops[i] = .{
-                .color = .{ color[0], color[1], color[2], color[3] * opacity },
-                .position = command.positions.stop[i],
-            };
-        }
-        fill = .{ .gradient = .{ .linear = .{
-            .angle_degrees = command.gradient_angle,
-            .stops = stops[0..count],
-        } } };
+        fill = .{ .gradient = linearGradient(command, &command.positions.stop, opacity, &stops) };
     }
 
     scene.item(command.tag, .{ .box = .{
@@ -431,6 +438,8 @@ fn addPicture(scene: *zui.Scene, command: *const CCommand, erase: bool) void {
         else => .fill,
     };
     const toned = command.flags & flag_has_tone != 0;
+    var stops: [4]zui.Stop = undefined;
+    const scrim = !erase and command.flags & flag_has_scrim != 0 and command.stop_count >= 2;
     if (toned) scene.push(0, .{ .tone = command.positions.tone });
     scene.item(command.tag, .{ .picture = .{
         .key = key,
@@ -439,6 +448,7 @@ fn addPicture(scene: *zui.Scene, command: *const CCommand, erase: bool) void {
         .radii = toRadii(command.radii),
         .alpha = std.math.clamp(command.opacity, 0.0, 1.0),
         .flip_y = command.flags & flag_flip_y != 0,
+        .scrim = if (scrim) linearGradient(command, &command.geometry.scrim, 1, &stops) else null,
         .erase = erase,
     } });
     if (toned) scene.pop();
@@ -463,7 +473,7 @@ fn addGlyphs(scene: *zui.Scene, command: *const CCommand, quads: []const CQuad) 
 
 fn addPush(scene: *zui.Scene, command: *const CCommand) void {
     var group: zui.Group = .{
-        .transform = command.transform,
+        .transform = command.geometry.transform,
         .alpha = std.math.clamp(command.opacity, 0.0, 1.0),
         .blur = @as(f32, @floatFromInt(command.reserved)) / 1000.0,
     };
