@@ -6,6 +6,7 @@
 
 const std = @import("std");
 const zui = @import("zui");
+const vk = @import("vulkan");
 
 /// Compile-time feature selection for the zui module. Today this mirrors the
 // defaults; it lives here so the shim, not the vendored zui, owns the choice.
@@ -553,6 +554,19 @@ pub export fn ailunia_zui_atlas_generation(self: ?*const Handle) callconv(.c) u6
     return entry.generation;
 }
 
+fn isLavapipe(kind: vk.VkPhysicalDeviceType, name: []const u8) bool {
+    return kind == vk.VK_PHYSICAL_DEVICE_TYPE_CPU and
+        (std.mem.startsWith(u8, name, "llvmpipe") or std.mem.startsWith(u8, name, "lavapipe"));
+}
+
+pub export fn ailunia_zui_uses_lavapipe(self: ?*const Handle) callconv(.c) c_int {
+    const handle = self orelse return 0;
+    const device = handle.atlas.device;
+    var properties: vk.VkPhysicalDeviceProperties = undefined;
+    device.i.vkGetPhysicalDeviceProperties(device.physical, &properties);
+    return @intFromBool(isLavapipe(properties.deviceType, std.mem.asBytes(&properties.deviceName)));
+}
+
 pub export fn ailunia_zui_resize(self: ?*Handle, size: CSize) callconv(.c) c_int {
     const handle = self orelse return Status.invalid_argument;
     if (size.width == 0 or size.height == 0 or !(size.scale > 0.0) or !std.math.isFinite(size.scale)) {
@@ -854,6 +868,13 @@ test "a skipped frame retains the clear colour, while background changes and def
     try std.testing.expect(background.needsDamage(green));
     background.update(green, true, false);
     try std.testing.expect(!background.needsDamage(green));
+}
+
+test "only the selected Mesa CPU driver needs the library reference" {
+    try std.testing.expect(isLavapipe(vk.VK_PHYSICAL_DEVICE_TYPE_CPU, "llvmpipe (LLVM 23.1.5, 256 bits)"));
+    try std.testing.expect(!isLavapipe(vk.VK_PHYSICAL_DEVICE_TYPE_CPU, "other software renderer"));
+    try std.testing.expect(!isLavapipe(vk.VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU, "llvmpipe"));
+    try std.testing.expectEqual(@as(c_int, 0), ailunia_zui_uses_lavapipe(null));
 }
 
 test "curve masks fit high-DPI graphs without downsampling ordinary plots" {

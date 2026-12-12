@@ -179,6 +179,7 @@ private:
   std::vector<ailunia_zui_command> m_commands;
   std::vector<ailunia_zui_quad> m_quads;
   std::uint64_t m_atlasGeneration = 0;
+  void* m_lavapipe = nullptr;
   std::vector<GlyphPage> m_glyphPages;
   std::unordered_map<std::uint32_t, IconMask> m_iconMasks;
   std::size_t m_iconTexels = 0;

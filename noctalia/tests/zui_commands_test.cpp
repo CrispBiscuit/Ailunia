@@ -450,6 +450,7 @@ extern "C" {
     }
   }
   uint64_t __wrap_ailunia_zui_atlas_generation(const ailunia_zui*) { return atlasGeneration; }
+  int32_t __wrap_ailunia_zui_uses_lavapipe(const ailunia_zui*) { return 0; }
   void __wrap_ailunia_zui_set_idle_release(ailunia_zui*, int allow) { releaseWhenIdle = allow != 0; }
   int32_t __wrap_ailunia_zui_picture_present(ailunia_zui*, const char* key) { return atlas.contains(key); }
   int32_t __wrap_ailunia_zui_picture(ailunia_zui*, const char* key, uint32_t w, uint32_t h, const uint8_t* data) {

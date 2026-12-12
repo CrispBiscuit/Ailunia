@@ -1296,6 +1296,7 @@ if build_tests
       override_options: ['b_ndebug=false'],
       link_args: ['-Wl,--wrap=wl_proxy_get_display,--wrap=ailunia_zui_create,--wrap=ailunia_zui_destroy',
                   '-Wl,--wrap=ailunia_zui_atlas_generation',
+                  '-Wl,--wrap=ailunia_zui_uses_lavapipe',
                   '-Wl,--wrap=wl_proxy_get_version,--wrap=wl_proxy_marshal_flags',
                   '-Wl,--wrap=wl_proxy_add_listener,--wrap=wl_proxy_destroy',
                   '-Wl,--wrap=ailunia_zui_submit,--wrap=ailunia_zui_now_ns,--wrap=ailunia_zui_set_idle_release',

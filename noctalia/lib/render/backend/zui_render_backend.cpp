@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <dlfcn.h>
 #include <functional>
 #include <iterator>
 #include <numbers>
@@ -192,6 +193,10 @@ void ZuiRenderBackend::cleanup() {
   m_recordingLayer = 0;
   m_target = nullptr;
   m_scissorOpen = false;
+  if (m_lavapipe != nullptr) {
+    dlclose(m_lavapipe);
+    m_lavapipe = nullptr;
+  }
 }
 
 bool ZuiRenderBackend::makeCurrent(RenderTarget& target) {
@@ -204,6 +209,14 @@ bool ZuiRenderBackend::makeCurrent(RenderTarget& target) {
   }
   if (m_atlasGeneration != surface->atlasGeneration()) {
     resetGlyphAtlas(surface->atlasGeneration());
+#ifdef RTLD_NOLOAD
+    // Lavapipe can leave a fresh JIT mapping behind on every unload after
+    // drawing. Keep only the already loaded module until renderer cleanup.
+    // The last surface still releases its atlas, VkDevice and VkInstance.
+    if (m_lavapipe == nullptr && ailunia_zui_uses_lavapipe(surface->handle())) {
+      m_lavapipe = dlopen("libvulkan_lvp.so", RTLD_NOLOAD | RTLD_LAZY | RTLD_LOCAL);
+    }
+#endif
   }
   m_target = surface;
   return true;

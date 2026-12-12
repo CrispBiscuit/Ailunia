@@ -174,6 +174,9 @@ void ailunia_zui_destroy(ailunia_zui* self);
  * Recreating a canvas preserves it. Recreating the atlas changes it. */
 uint64_t ailunia_zui_atlas_generation(const ailunia_zui* self);
 
+/* True only when the active physical device is Mesa's software Vulkan driver. */
+int32_t ailunia_zui_uses_lavapipe(const ailunia_zui* self);
+
 int32_t ailunia_zui_resize(ailunia_zui* self, ailunia_zui_size size);
 
 /*
