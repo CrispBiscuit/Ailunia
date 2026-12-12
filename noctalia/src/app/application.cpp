@@ -38,6 +38,7 @@
 #include "pipewire/pipewire_spectrum_poll_source.h"
 #include "pipewire/wireplumber_mixer.h"
 #include "scripting/plugin_ipc.h"
+#include "scripting/plugin_script_watcher.h"
 #include "scripting/plugin_runtime_context.h"
 #include "shell/clipboard/clipboard_panel.h"
 #include "shell/control_center/control_center_panel.h"
@@ -184,6 +185,7 @@ void Application::run(const std::function<void()>& startupReadyCallback) {
         reloadPluginPanels();
         reloadPluginLayers();
         m_settingsWindow.onPluginsChanged();
+        scripting::PluginScriptWatcher::refreshRetainedEntries();
       }
     });
     // Plugins materialized after the bar was built (first-run clone/export) or a git
@@ -197,6 +199,7 @@ void Application::run(const std::function<void()>& startupReadyCallback) {
       reloadPluginPanels();
       reloadPluginLayers();
       m_settingsWindow.onPluginsChanged();
+      scripting::PluginScriptWatcher::refreshRetainedEntries();
     });
     // A git-source enable exports on a worker thread; redraw the plugins list so the
     // row swaps between its spinner and toggle as the export starts and finishes.

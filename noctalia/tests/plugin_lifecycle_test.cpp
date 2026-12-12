@@ -691,6 +691,79 @@ int main() {
     std::swap(registry, saved);
   }
 
+  {
+    // Retained UI hosts can be active, suspended or retired during publication.
+    // A module callback may have rebuilt a watch before the new catalog arrived.
+    const auto home = root / "retained";
+    const auto live = home / "source/retained";
+    const auto script = live / "main.luau";
+    const auto module = live / "value.luau";
+    const std::string id = "test/retained:control";
+    const std::string code = "local value = require('./value.luau')\n";
+    TEST_CHECK(writeText(
+        live / "plugin.toml",
+        "id = 'test/retained'\nname = 'Retained'\nversion = '1.0.0'\nplugin_api = 22\n"
+        "[[widget]]\nid = 'control'\nentry = 'main.luau'\n"
+    ));
+    TEST_CHECK(writeText(script, code) && writeText(module, "return 1\n"));
+    auto& registry = scripting::PluginRegistry::instance();
+    scripting::PluginRegistry saved;
+    std::swap(registry, saved);
+    registry.setSources({live.parent_path()});
+    registry.scan();
+    TEST_CHECK(registry.resolve(id).has_value());
+    FileWatcher files;
+    auto runtime = std::make_shared<scripting::ScriptRuntime>(id, scripting::ScriptSettings{}, api, live);
+    runtime->start(script.string(), code, {});
+    TEST_CHECK(drainUntil([&] { return runtime->sourcesMatch(code); }));
+
+    scripting::PluginScriptWatcher visible, suspended;
+    auto retired = std::make_unique<scripting::PluginScriptWatcher>();
+    int requests = 0;
+    const auto bind = [&](scripting::PluginScriptWatcher& watcher, FileWatcher::Callback reload) {
+      watcher.start(&files, script, std::move(reload));
+      watcher.trackEntry(id, runtime);
+      const std::vector<std::filesystem::path> paths{module};
+      watcher.setModulePaths(paths);
+    };
+    bind(visible, [&] {
+      ++requests;
+      retired.reset();
+    });
+    bind(*retired, [] { TEST_CHECK(false); });
+    bind(suspended, [] { TEST_CHECK(false); });
+    suspended.stop();
+
+    const auto replace = [&](const char* old, const char* text) {
+      const auto staged = home / "next";
+      std::filesystem::copy(live, staged, std::filesystem::copy_options::recursive);
+      TEST_CHECK(writeText(staged / "value.luau", text));
+      std::filesystem::last_write_time(staged / "value.luau", std::filesystem::last_write_time(module));
+      std::filesystem::rename(live, home / old);
+      std::filesystem::rename(staged, live);
+      registry.scan();
+    };
+    replace("backup", "return 1\n");
+    scripting::PluginScriptWatcher::refreshRetainedEntries();
+    TEST_CHECK(requests == 0 && !suspended.replacementNeedsReload());
+    TEST_CHECK(writeText(home / "backup/value.luau", "return 9\n"));
+    files.dispatch();
+    TEST_CHECK(requests == 0);
+
+    replace("backup2", "return 2\n");
+    visible.setModulePaths({});
+    scripting::PluginScriptWatcher::refreshRetainedEntries();
+    TEST_CHECK(requests == 1 && !retired);
+    TEST_CHECK(suspended.replacementNeedsReload());
+    scripting::PluginScriptWatcher::refreshRetainedEntries();
+    TEST_CHECK(requests == 1);
+    TEST_CHECK(writeText(script, "-- edited\n"));
+    files.dispatch();
+    TEST_CHECK(requests == 2);
+    runtime->stop();
+    std::swap(registry, saved);
+  }
+
   const auto modulePluginDir = root / "module-plugin";
   TEST_CHECK(
       writeText(modulePluginDir / "main.luau", "return true\n")

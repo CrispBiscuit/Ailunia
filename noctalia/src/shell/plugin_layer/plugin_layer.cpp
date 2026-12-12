@@ -182,6 +182,7 @@ bool PluginLayer::initialize(const scripting::PluginLayerConfig& config) {
 
   startScript();
   m_scriptWatcher.start(m_fileWatcher, m_sourcePath, [this] { reloadScript(); });
+  m_scriptWatcher.trackEntry(m_entryId, m_runtime);
   return true;
 }
 
@@ -398,8 +399,8 @@ void PluginLayer::startScript() {
     if (token == nullptr || !*token) {
       return;
     }
-    if (result.modulePathsKnown) {
-      m_scriptWatcher.setModulePaths(result.modulePaths);
+    if (!m_scriptWatcher.acceptDependencies(result)) {
+      return;
     }
     handleScriptResult(result);
   });

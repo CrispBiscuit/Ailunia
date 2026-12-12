@@ -64,8 +64,10 @@ void PluginShortcut::start() {
     if (token == nullptr || !*token) {
       return;
     }
+    if (!m_scriptWatcher.acceptDependencies(result)) {
+      return;
+    }
     if (result.modulePathsKnown) {
-      m_scriptWatcher.setModulePaths(result.modulePaths);
       recordLoadedModuleMtimes(result.modulePaths);
     }
     handleResult(result);
@@ -79,6 +81,7 @@ void PluginShortcut::start() {
 
 void PluginShortcut::setupScriptWatch() {
   m_scriptWatcher.start(m_fileWatcher, m_sourcePath, [this] { reloadScript(); });
+  m_scriptWatcher.trackEntry(m_entryId, m_runtime);
 }
 
 void PluginShortcut::teardownScriptWatch() { m_scriptWatcher.stop(); }
@@ -94,7 +97,7 @@ void PluginShortcut::onPanelOpen() {
   if (m_runtime == nullptr) {
     return;
   }
-  if (sourceChangedSinceLoad()) {
+  if (m_scriptWatcher.replacementNeedsReload() || sourceChangedSinceLoad()) {
     reloadScript(false);
   } else {
     armTimer();

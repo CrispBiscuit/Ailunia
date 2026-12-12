@@ -87,8 +87,8 @@ void PluginDesktopWidget::create() {
     if (token == nullptr || !*token) {
       return;
     }
-    if (result.modulePathsKnown) {
-      m_scriptWatcher.setModulePaths(result.modulePaths);
+    if (!m_scriptWatcher.acceptDependencies(result)) {
+      return;
     }
     handleScriptResult(result);
   });
@@ -231,6 +231,7 @@ void PluginDesktopWidget::startUpdateTimer() {
 
 void PluginDesktopWidget::setupScriptWatch() {
   m_scriptWatcher.start(m_fileWatcher, m_sourcePath, [this] { reloadScript(); });
+  m_scriptWatcher.trackEntry(m_entryId, m_runtime);
 }
 
 void PluginDesktopWidget::teardownScriptWatch() { m_scriptWatcher.stop(); }
