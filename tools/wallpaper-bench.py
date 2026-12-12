@@ -36,7 +36,7 @@ def samples(proc, log, phase):
         lines = (proc / "smaps_rollup").read_text().splitlines()[1:]
         values = {line.split(":")[0]: int(line.split()[1]) for line in lines}
         rows.append([values[key] for key in fields])
-        log.writerow([phase, i, *rows[-1], values.get("AnonHugePages")])
+        log.writerow([phase, i, *rows[-1], values.get("AnonHugePages"), len(list((proc / "task").iterdir()))])
         time.sleep(0.2)
     print(phase, "MiB", dict(zip(fields, (round(median(c) / 1024, 2) for c in zip(*rows)))), flush=True)
 
@@ -54,6 +54,46 @@ def wallpapers(directory):
         paths.append(directory / f"sample{i:02}.png")
         image.save(paths[-1], compress_level=2)
     return paths[1:] + paths[:1]
+
+
+def check_edges(binary, original, run, out):
+    # An odd-size solid field has an independent expected colour all the way to
+    # the last pixel, even after mip reduction, cropping and fractional scaling.
+    # Alternating the previous picture exposes sampling outside its replacement.
+    def change(path):
+        reply = subprocess.check_output([binary, "msg", "wallpaper-set", "HEADLESS-1", path], text=True, timeout=8)
+        if reply.strip() != "ok":
+            raise RuntimeError(reply)
+        time.sleep(2)
+
+    def grab():
+        image = capture()
+        if image.size != (2560, 1600):
+            raise RuntimeError("use AILUNIA_OUTPUT_MODE=2560x1600@60 AILUNIA_SCALE=1.25")
+        return image.crop((0, 70, *image.size))
+
+    initial = grab()
+    first = None
+    for name, colour in (("light", (251, 213, 145)), ("dark", (33, 36, 45)), ("light", (251, 213, 145))):
+        path = run / "wallpapers" / (name + ".png")
+        Image.new("RGB", (1537, 997), colour).save(path)
+        change(path)
+        active = grab()
+        active.save(out / ("repeat.png" if first is not None and name == "light" else path.name))
+        extrema = ImageChops.difference(active, Image.new("RGB", active.size, colour)).getextrema()
+        if max(hi for _, hi in extrema) > 1:
+            raise RuntimeError(f"{name} wallpaper differs from solid colour: {extrema}")
+        time.sleep(5)
+        if ImageChops.difference(active, grab()).getbbox():
+            raise RuntimeError(f"{name} changed on idle release")
+        if name == "light":
+            if first is not None and ImageChops.difference(first, active).getbbox():
+                raise RuntimeError("wallpaper depends on the previous texture")
+            first = active
+    change(original)
+    if ImageChops.difference(initial, grab()).getbbox():
+        raise RuntimeError("wallpaper did not restore")
+    print("odd-size edges, idle release and restore passed", flush=True)
 
 
 def exercise(binary, proc, original, run, out, log, timings):
@@ -134,9 +174,12 @@ if __name__ == "__main__":
     proc = application(Path(binary), launcher)
     out = Path(tempfile.mkdtemp(prefix="memory-", dir=run))
     print("measurements:", out, flush=True)
+    if os.environ.get("AILUNIA_WALLPAPER_BENCH") == "edges":
+        check_edges(binary, Path(original), run, out)
+        sys.exit(0)
     with (out / "samples.csv").open("w", newline="") as data, (out / "timing.csv").open("w", newline="") as timing:
         log = csv.writer(data, lineterminator="\n")
         timings = csv.writer(timing, lineterminator="\n")
-        log.writerow(["phase", "sample", "pss", "rss", "anon", "file", "shmem", "swap", "anon_huge"])
+        log.writerow(["phase", "sample", "pss", "rss", "anon", "file", "shmem", "swap", "anon_huge", "threads"])
         timings.writerow(["event", "first_ms", "threshold_ms"])
         exercise(binary, proc, Path(original), run, out, log, timings)

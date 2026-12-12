@@ -101,7 +101,9 @@ if jemalloc_option.enabled() and not is_glibc
   error('jemalloc support requires glibc')
 endif
 
-if is_glibc
+# With the Vulkan backend, keep glibc's heap unless the builder explicitly
+# selects jemalloc. A GLES-only build keeps its existing auto-detection.
+if is_glibc and (not get_option('zui') or not jemalloc_option.auto())
   jemalloc_dep = dependency('jemalloc', required: jemalloc_option)
   if jemalloc_dep.found()
     jemalloc_deps += [jemalloc_dep]
@@ -1295,8 +1297,9 @@ if build_tests
       link_args: ['-Wl,--wrap=wl_proxy_get_display,--wrap=ailunia_zui_create,--wrap=ailunia_zui_destroy',
                   '-Wl,--wrap=wl_proxy_get_version,--wrap=wl_proxy_marshal_flags',
                   '-Wl,--wrap=wl_proxy_add_listener,--wrap=wl_proxy_destroy',
-                  '-Wl,--wrap=ailunia_zui_submit,--wrap=ailunia_zui_now_ns',
+                  '-Wl,--wrap=ailunia_zui_submit,--wrap=ailunia_zui_now_ns,--wrap=ailunia_zui_set_idle_release',
                   '-Wl,--wrap=ailunia_zui_picture,--wrap=ailunia_zui_picture_present,--wrap=ailunia_zui_picture_drop',
+                  '-Wl,--wrap=ailunia_zui_picture_exact',
                   '-Wl,--wrap=ailunia_zui_glyph_page,--wrap=ailunia_zui_glyph_update'],
     )
     test('zui_commands', zui_commands_test)
@@ -1386,6 +1389,7 @@ if build_tests
     'lockscreen_session_actions',
     'math_provider',
     'demand_queue',
+    'memory_trim',
     'monitor_selector',
     'network_display',
     'network_manager_security',

@@ -171,6 +171,7 @@ private:
 
   ZuiTextureManager m_textures;
   ZuiSurfaceTarget* m_target = nullptr;
+  bool m_canReleaseSwapchain = false;
   std::vector<ailunia_zui_command> m_commands;
   std::vector<ailunia_zui_quad> m_quads;
   std::vector<GlyphPage> m_glyphPages;

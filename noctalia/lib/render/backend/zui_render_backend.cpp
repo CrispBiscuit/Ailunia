@@ -160,7 +160,8 @@ bool ZuiRenderBackend::usePicture(const ZuiPicture& picture) {
   std::vector<std::uint8_t> scratch;
   const auto* pixels = picture.rgbaPixels(scratch);
   if (!pixels) return false;
-  const int status = ailunia_zui_picture(
+  const auto upload = picture.exactExtent ? ailunia_zui_picture_exact : ailunia_zui_picture;
+  const int status = upload(
       handle, picture.key.c_str(), static_cast<std::uint32_t>(picture.source->width),
       static_cast<std::uint32_t>(picture.source->height), pixels
   );
@@ -219,6 +220,7 @@ bool ZuiRenderBackend::beginFrame(RenderTarget& target) {
   }
 
   m_target = surface;
+  m_canReleaseSwapchain = target.releaseSwapchainWhenIdle();
   m_commands.clear();
   m_quads.clear();
   m_nextTag = 1;
@@ -239,6 +241,7 @@ void ZuiRenderBackend::endFrame(RenderTarget& target) {
   }
 
   target.beforePresent(target.bufferWidth(), target.bufferHeight());
+  ailunia_zui_set_idle_release(m_target->handle(), m_canReleaseSwapchain);
 
   const std::uint64_t now = ailunia_zui_now_ns();
   bool presented = false;
@@ -674,7 +677,17 @@ void ZuiRenderBackend::drawImage(const RenderImageDraw& draw) {
       : (draw.alphaMaskTint ? ZuiTint::AlphaMask : ZuiTint::LuminanceMask);
   const bool neutral = !draw.monochromeTint && draw.tint.r == draw.tint.g && draw.tint.g == draw.tint.b;
   const auto tint = neutral ? kWhite : rgba(draw.tint.r, draw.tint.g, draw.tint.b);
-  const auto picture = m_textures.picture(draw.texture, tint, mode, neutral || draw.monochromeTint ? 1 : draw.saturation);
+  auto picture = m_textures.picture(draw.texture, tint, mode, neutral || draw.monochromeTint ? 1 : draw.saturation);
+  // At magnification a bucket's unused texels can bleed across the right
+  // and bottom edges. A wallpaper that fits needs no mipmaps. Give that
+  // revision its own extent, separate from minified previews of the image.
+  if (m_canReleaseSwapchain && picture
+      && std::max(picture->source->width, picture->source->height) <= ZuiTextureData::kLargestAtlasSide
+      && static_cast<unsigned>(picture->source->width) <= m_target->width()
+      && static_cast<unsigned>(picture->source->height) <= m_target->height()) {
+    picture->key.insert(0, 1, 'w');
+    picture->exactExtent = true;
+  }
   if (!picture.has_value() || !usePicture(*picture)) {
     if (traceLayers() && m_recordingLayer != 0) {
       kLog.info("layer drawImage picture missing tex={}", draw.texture.value());

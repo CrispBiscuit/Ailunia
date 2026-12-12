@@ -14,6 +14,7 @@
 
 // A layer may replay this revision after the texture slot has been updated or reused.
 struct ZuiTextureData {
+  static constexpr int kLargestAtlasSide = 1024;
   int width = 0;
   int height = 0;
   TextureDataFormat format = TextureDataFormat::Rgba;
@@ -31,6 +32,7 @@ struct ZuiPicture {
   Color tint = rgba(1, 1, 1, 1);
   ZuiTint mode = ZuiTint::Multiply;
   float saturation = 1;
+  bool exactExtent = false;
   [[nodiscard]] const std::uint8_t* rgbaPixels(std::vector<std::uint8_t>& scratch) const;
 };
 
@@ -73,9 +75,10 @@ public:
   [[nodiscard]] std::optional<ZuiPicture> picture(
       TextureId id, Color tint, ZuiTint mode = ZuiTint::Multiply, float saturation = 1.0F
   ) const;
-  // Only the file decoder's worker packs large, fully opaque RGBA images.
-  static std::vector<std::uint8_t> packOpaque(std::span<const std::uint8_t> rgba);
-  [[nodiscard]] TextureHandle loadPackedOpaque(std::span<const std::uint8_t> packed, int width, int height);
+  // The file decoder prepares an optional, smaller replay copy for opaque wallpapers.
+  [[nodiscard]] static std::shared_ptr<const ZuiTextureData>
+  prepareOpaque(std::span<const std::uint8_t> rgba, int width, int height);
+  [[nodiscard]] TextureHandle loadOpaque(const ZuiTextureData& backup);
   // Defer atlas work to the render thread and a live target, even when the last unload is followed by no upload.
   bool takeReleases() noexcept { return m_released.exchange(false, std::memory_order_relaxed); }
 

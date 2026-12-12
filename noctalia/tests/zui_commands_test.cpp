@@ -22,10 +22,12 @@ namespace {
   using Pixel = std::array<uint8_t, 4>;
   std::unordered_map<std::string, Pixel> atlas;
   unsigned uploads = 0;
+  unsigned exactUploads = 0;
   bool rejectUpload = false;
   uint32_t allocatedPages = 0;
   unsigned glyphUpdates = 0;
   bool present = true;
+  bool releaseWhenIdle = false;
   unsigned callbackCommits = 0;
   using Crop = std::pair<wl_fixed_t, wl_fixed_t>;
   const Crop unsetCrop{wl_fixed_from_int(-1), wl_fixed_from_int(-1)};
@@ -358,6 +360,7 @@ extern "C" {
     return reinterpret_cast<ailunia_zui*>(&canvas);
   }
   void __wrap_ailunia_zui_destroy(ailunia_zui*) {}
+  void __wrap_ailunia_zui_set_idle_release(ailunia_zui*, int allow) { releaseWhenIdle = allow != 0; }
   int32_t __wrap_ailunia_zui_picture_present(ailunia_zui*, const char* key) { return atlas.contains(key); }
   int32_t __wrap_ailunia_zui_picture(ailunia_zui*, const char* key, uint32_t w, uint32_t h, const uint8_t* data) {
     TEST_CHECK((w == 1 && h == 1) || (w == 3 && h == 2));
@@ -365,6 +368,11 @@ extern "C" {
     std::copy_n(data, 4, atlas[key].begin());
     ++uploads;
     return AILUNIA_ZUI_OK;
+  }
+  int32_t __wrap_ailunia_zui_picture_exact(ailunia_zui* ctx, const char* key, uint32_t w, uint32_t h, const uint8_t* data) {
+    TEST_CHECK(key[0] == 'w');
+    ++exactUploads;
+    return __wrap_ailunia_zui_picture(ctx, key, w, h, data);
   }
   void __wrap_ailunia_zui_picture_drop(ailunia_zui*, const char* key) { atlas.erase(key); }
   uint64_t __wrap_ailunia_zui_now_ns() { return 1; }
@@ -439,8 +447,13 @@ int main() {
   renderer.drawFullscreenTint(white);
   renderer.endFrame(target);
   checkProgress(renderer, target);
+  TEST_CHECK(!releaseWhenIdle);
+  target.setReleaseSwapchainWhenIdle(true);
   checkPictureLifetime(renderer, target);
+  TEST_CHECK(releaseWhenIdle && exactUploads > 0);
+  target.setReleaseSwapchainWhenIdle(false);
   checkCardShadow(renderer, target);
+  TEST_CHECK(!releaseWhenIdle);
   checkIconMasks(renderer, target);
   checkGraphs(renderer, target);
   checkFractionalViewport(renderer);

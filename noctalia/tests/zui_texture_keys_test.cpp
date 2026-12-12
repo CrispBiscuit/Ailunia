@@ -6,6 +6,39 @@
 #include <string_view>
 
 namespace {
+  void checkAtlasEdges() {
+    // Two passes on the long axis. At the right edge both passes must
+    // duplicate the last column. The last row is repeated on the first pass.
+    constexpr int w = 2049, h = 3;
+    std::vector<std::uint8_t> src(w * h * 4, 255);
+    for (int y = 0; y < h; ++y) {
+      for (int x = 0; x < w; ++x) {
+        src[(y * w + x) * 4] = x == w - 1 ? 127 : static_cast<std::uint8_t>(x % 4);
+        src[(y * w + x) * 4 + 1] = static_cast<std::uint8_t>(y * 4);
+      }
+    }
+    const auto backup = ZuiTextureManager::prepareOpaque(src, w, h);
+    TEST_CHECK(backup && backup->width == 513 && backup->height == 1 && !backup->packed);
+    TEST_CHECK(backup->data.size() == 513 * 4 && src.size() == w * h * 4 && src[0] == 0);
+    ZuiTextureManager manager;
+    auto texture = manager.loadOpaque(*backup);
+    const auto replay = manager.picture(texture.id, rgba(1, 1, 1, 1));
+    manager.unload(texture);
+    std::vector<std::uint8_t> scratch;
+    TEST_CHECK(replay);
+    const auto* data = replay->rgbaPixels(scratch);
+    TEST_CHECK(data && data[0] == 2 && data[1] == 5 && data[3] == 255);
+    TEST_CHECK(data[512 * 4] == 127 && data[512 * 4 + 1] == 5);
+
+    std::vector<std::uint8_t> column(1025 * 4, 255);
+    column[1024 * 4] = 33;
+    const auto narrow = ZuiTextureManager::prepareOpaque(column, 1, 1025);
+    TEST_CHECK(narrow && narrow->width == 1 && narrow->height == 513 && narrow->data[512 * 4] == 33);
+    column.resize(1024 * 4);
+    TEST_CHECK(!ZuiTextureManager::prepareOpaque(column, 1, 1024));
+    TEST_CHECK(!ZuiTextureManager::prepareOpaque(column, 1, 1025));
+  }
+
   void checkTint() {
     ZuiTextureManager manager;
     const std::uint8_t red[]{255, 0, 0, 128};
@@ -42,6 +75,7 @@ namespace {
 
 int main(int argc, char** argv) {
   checkTint();
+  checkAtlasEdges();
   ZuiTextureManager shell;
   ZuiTextureManager wallpaper;
   const std::uint8_t red[]{255, 0, 0, 255};
@@ -64,18 +98,20 @@ int main(int argc, char** argv) {
   TEST_CHECK(shell.picture(replacement.id, white)->key != updated);
 
   constexpr int side = 512;
-  TEST_CHECK(ZuiTextureManager::packOpaque(red).empty());
+  TEST_CHECK(!ZuiTextureManager::prepareOpaque(red, 1, 1));
   std::vector<std::uint8_t> source(side * side * 4, 255);
   for (std::size_t i = 0; i < source.size(); i += 4) {
     source[i] = static_cast<std::uint8_t>((i / 4) % 251);
     source[i + 1] = 73;
   }
-  auto packed = ZuiTextureManager::packOpaque(source);
-  if (packed.empty()) {
+  const auto backup = ZuiTextureManager::prepareOpaque(source, side, side);
+  if (!backup) {
     TEST_CHECK(argc == 1 || std::string_view(argv[1]) != "--require-packed");
     return 0;
   }
-  auto loaded = shell.loadPackedOpaque(packed, side, side);
+  TEST_CHECK(backup->packed);
+  const auto& packed = backup->data;
+  auto loaded = shell.loadOpaque(*backup);
   const auto picture = shell.picture(loaded.id, white);
   TEST_CHECK(picture && picture->source->packed && picture->source->data.size() == packed.size());
   for (int replay = 0; replay < 2; ++replay) {
@@ -104,5 +140,5 @@ int main(int argc, char** argv) {
       source[i + channel] = static_cast<std::uint8_t>(random >> 24U);
     }
   }
-  TEST_CHECK(ZuiTextureManager::packOpaque(source).empty());
+  TEST_CHECK(!ZuiTextureManager::prepareOpaque(source, side, side));
 }

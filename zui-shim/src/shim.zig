@@ -181,11 +181,33 @@ fn releaseAtlas(display: *anyopaque) void {
     atlas.close();
 }
 
+// Canvases without another frame (in particular the wallpaper) would never
+// get a chance to retire their upload buffers. Only the render thread visits this list.
+var canvases: std.DoublyLinkedList = .{};
+
 const Handle = struct {
-    canvas: *zui.Canvas,
-    display: *anyopaque,
+    canvas: ?*zui.Canvas = null,
+    atlas: *zui.Atlas,
+    surface: zui.Surface,
+    release_when_idle: bool = false,
+    node: std.DoublyLinkedList.Node = .{},
+    last_frame: ?u64 = null,
     size: zui.Size,
     background: Background = .{},
+
+    fn ensureCanvas(self: *Handle) zui.Error!*zui.Canvas {
+        if (self.canvas) |canvas| return canvas;
+        const canvas = try zui.Canvas.openShared(
+            std.heap.c_allocator,
+            self.atlas,
+            self.surface,
+            self.size,
+            .{ .present = .fifo, .images = 0, .spare = false },
+        );
+        self.canvas = canvas;
+        self.background = .{};
+        return canvas;
+    }
 };
 
 // The clear colour lives outside the retained scene. A skipped, unchanged
@@ -451,32 +473,31 @@ pub export fn ailunia_zui_create(
         setStatus(out_status, statusFromError(err));
         return null;
     };
-    const canvas = zui.Canvas.openShared(
-        std.heap.c_allocator,
-        atlas,
-        .{ .display = display, .window = window },
-        toSize(size),
-        .{ .present = .fifo, .images = 0, .spare = false },
-    ) catch |err| {
-        releaseAtlas(display);
-        setStatus(out_status, statusFromError(err));
-        return null;
-    };
-
     const handle = std.heap.c_allocator.create(Handle) catch {
-        canvas.close();
         releaseAtlas(display);
         setStatus(out_status, Status.out_of_memory);
         return null;
     };
-    handle.* = .{ .canvas = canvas, .display = display, .size = toSize(size) };
+    handle.* = .{
+        .atlas = atlas,
+        .surface = .{ .display = display, .window = window },
+        .size = toSize(size),
+    };
+    _ = handle.ensureCanvas() catch |err| {
+        std.heap.c_allocator.destroy(handle);
+        releaseAtlas(display);
+        setStatus(out_status, statusFromError(err));
+        return null;
+    };
+    canvases.append(&handle.node);
     return handle;
 }
 
 pub export fn ailunia_zui_destroy(self: ?*Handle) callconv(.c) void {
     const handle = self orelse return;
-    const display = handle.display;
-    handle.canvas.close();
+    const display = handle.surface.display;
+    canvases.remove(&handle.node);
+    if (handle.canvas) |canvas| canvas.close();
     releaseAtlas(display);
     std.heap.c_allocator.destroy(handle);
 }
@@ -488,8 +509,9 @@ pub export fn ailunia_zui_resize(self: ?*Handle, size: CSize) callconv(.c) c_int
     }
     handle.size = toSize(size);
     handle.background = .{};
-    handle.canvas.resize(handle.size);
-    handle.canvas.damage(.{
+    const canvas = handle.canvas orelse return Status.ok;
+    canvas.resize(handle.size);
+    canvas.damage(.{
         .x = 0,
         .y = 0,
         .w = @floatFromInt(size.width),
@@ -517,7 +539,8 @@ pub export fn ailunia_zui_submit(
     }
     const quad_slice: []const CQuad = if (quads) |q| q[0..quad_count] else &.{};
 
-    const scene = handle.canvas.scene(0);
+    const canvas = handle.ensureCanvas() catch |err| return statusFromError(err);
+    const scene = canvas.scene(0);
     scene.begin();
 
     var supported = true;
@@ -533,7 +556,7 @@ pub export fn ailunia_zui_submit(
                 command_picture, command_erase => {
                     const key = std.mem.sliceTo(&command.key, 0);
                     if (key.len > 0) {
-                        _ = handle.canvas.pictureUse(key);
+                        _ = canvas.pictureUse(key);
                     }
                     addPicture(scene, command, command.kind == command_erase);
                 },
@@ -546,19 +569,21 @@ pub export fn ailunia_zui_submit(
     scene.end();
     if (handle.background.needsDamage(background)) {
         const scale = if (handle.size.scale > 0.0) handle.size.scale else 1.0;
-        handle.canvas.damage(.{
+        canvas.damage(.{
             .x = 0,
             .y = 0,
             .w = @as(f32, @floatFromInt(handle.size.width)) / scale,
             .h = @as(f32, @floatFromInt(handle.size.height)) / scale,
         });
     }
-    const frame = handle.canvas.frame(
-        if (now_ns == 0) nowNs() else now_ns,
+    const now = if (now_ns == 0) nowNs() else now_ns;
+    const frame = canvas.frame(
+        now,
         .{ background.r, background.g, background.b, background.a },
     );
 
     handle.background.update(background, frame.drawn, frame.more);
+    if (frame.drawn or frame.more) handle.last_frame = now;
     if (out_frame) |out| {
         out.* = .{
             .drawn = @intFromBool(frame.drawn),
@@ -579,6 +604,27 @@ pub export fn ailunia_zui_picture(
     height: u32,
     pixels: ?[*]const u8,
 ) callconv(.c) c_int {
+    return uploadPicture(self, key, width, height, pixels, false);
+}
+
+pub export fn ailunia_zui_picture_exact(
+    self: ?*Handle,
+    key: ?[*:0]const u8,
+    width: u32,
+    height: u32,
+    pixels: ?[*]const u8,
+) callconv(.c) c_int {
+    return uploadPicture(self, key, width, height, pixels, true);
+}
+
+fn uploadPicture(
+    self: ?*Handle,
+    key: ?[*:0]const u8,
+    width: u32,
+    height: u32,
+    pixels: ?[*]const u8,
+    exact: bool,
+) c_int {
     const handle = self orelse return Status.invalid_argument;
     const key_ptr = key orelse return Status.invalid_argument;
     const data = pixels orelse return Status.invalid_argument;
@@ -588,19 +634,26 @@ pub export fn ailunia_zui_picture(
     const texels = std.math.mul(usize, @as(usize, width), @as(usize, height)) catch
         return Status.invalid_argument;
     const bytes = std.math.mul(usize, texels, 4) catch return Status.invalid_argument;
-    handle.canvas.atlas.picture(std.mem.span(key_ptr), .{
+    const image: zui.Pixels = .{
         .format = .rgba8,
         .width = width,
         .height = height,
         .levels = 1,
         .bytes = data[0..bytes],
-    }) catch |err| return statusFromError(err);
-    return Status.ok;
+    };
+    const name = std.mem.span(key_ptr);
+    if (exact) {
+        handle.atlas.pictureFullRes(name, image, .{}) catch |err| return statusFromError(err);
+        if (handle.atlas.pictureSize(name) != null) return Status.ok;
+        // No free array slot. A regular picture can still share a bucket.
+    }
+    handle.atlas.picture(name, image) catch |err| return statusFromError(err);
+    return if (handle.atlas.pictureSize(name) != null) Status.ok else Status.unavailable;
 }
 
 pub export fn ailunia_zui_glyph_page(self: ?*Handle, colored: c_int, out_page: ?*u32) callconv(.c) c_int {
     const handle = self orelse return Status.invalid_argument;
-    const page = handle.canvas.atlas.glyphPage(colored != 0) orelse return Status.unavailable;
+    const page = handle.atlas.glyphPage(colored != 0) orelse return Status.unavailable;
     // A page can legitimately encode texture 0/layer 0, but 0 is the shim's
     // invalid id. Tag alpha pages so every valid id is non-zero; the tag is
     // stripped before the page reaches zui.
@@ -623,30 +676,100 @@ pub export fn ailunia_zui_glyph_update(
     const data = pixels orelse return;
     if (width == 0 or height == 0 or row == 0) return;
     const len = @as(usize, row) * @as(usize, height);
-    handle.canvas.atlas.glyphUpdate(page & ~alpha_page, x, y, width, height, data[0..len], row);
+    handle.atlas.glyphUpdate(page & ~alpha_page, x, y, width, height, data[0..len], row);
 }
 
 pub export fn ailunia_zui_picture_drop(self: ?*Handle, key: ?[*:0]const u8) callconv(.c) void {
     const handle = self orelse return;
     const key_ptr = key orelse return;
-    handle.canvas.dropPicture(std.mem.span(key_ptr));
+    handle.atlas.dropPicture(std.mem.span(key_ptr));
 }
 
 pub export fn ailunia_zui_picture_present(self: ?*Handle, key: ?[*:0]const u8) callconv(.c) c_int {
     const handle = self orelse return Status.invalid_argument;
     const key_ptr = key orelse return Status.invalid_argument;
-    return if (handle.canvas.atlas.pictureSize(std.mem.span(key_ptr)) != null) 1 else 0;
+    return if (handle.atlas.pictureSize(std.mem.span(key_ptr)) != null) 1 else 0;
 }
 
 pub export fn ailunia_zui_picture_trim(self: ?*Handle, limit_bytes: u64) callconv(.c) void {
     const handle = self orelse return;
-    handle.canvas.pictureTrim(limit_bytes);
+    if (handle.canvas) |canvas| {
+        canvas.pictureTrim(limit_bytes);
+    } else {
+        handle.atlas.pictureTrim(limit_bytes);
+    }
+}
+
+pub export fn ailunia_zui_set_idle_release(self: ?*Handle, allow: c_int) callconv(.c) void {
+    const handle = self orelse return;
+    handle.release_when_idle = allow != 0;
+}
+
+fn idleForTrim(last_frame: ?u64, now: u64) bool {
+    const last = last_frame orelse return false;
+    return now -| last >= 2 * std.time.ns_per_s;
+}
+
+// zui's pictureTrim only visits buckets. Exact-size wallpaper images
+// occupy one slot each. As in Textures.trim, keep every image used in
+// the latest build of a seated scene (including on a different output).
+fn trimExactPictures(atlas: *zui.Atlas) void {
+    const t = &atlas.textures;
+    var unused: [atlas.arrays.len][]const u8 = undefined;
+    var n: usize = 0;
+    var it = t.pictures.iterator();
+    while (it.next()) |entry| {
+        const p = entry.value_ptr;
+        const slot = t.surfaces[p.texture];
+        if (slot.width == 0 or slot.streaming or slot.external) continue;
+        if (pictureInUse(&p.seen, &t.builds)) continue;
+        unused[n] = entry.key_ptr.*;
+        n += 1;
+    }
+    for (unused[0..n]) |name| atlas.dropPicture(name);
+}
+
+fn pictureInUse(seen: []const u64, builds: []const u64) bool {
+    for (seen, builds) |at, build| if (at != 0 and at >= build) return true;
+    return false;
+}
+
+pub export fn ailunia_zui_trim_idle() callconv(.c) void {
+    const now = nowNs();
+    var it = canvases.first;
+    while (it) |node| : (it = node.next) {
+        const handle: *Handle = @fieldParentPtr("node", node);
+        if (!idleForTrim(handle.last_frame, now)) continue;
+        const canvas = handle.canvas orelse continue;
+        // Skip unfinished frames rather than waiting on the render thread.
+        if (!canvas.target.trim(0)) continue;
+        if (handle.release_when_idle and handle.background.presented != null) {
+            // Only the wallpaper opts in. Leave the committed wl_surface
+            // alone. The shared atlas keeps the device and glyph IDs alive,
+            // and ensureCanvas forces a complete redraw on the next submit.
+            canvas.close();
+            handle.canvas = null;
+            // Unseating the wallpaper made its picture buckets reclaimable.
+            // zui skips those still used by any live scene. C++ retains the
+            // exact upload source for the next transition or output resize.
+            handle.atlas.pictureTrim(0);
+            trimExactPictures(handle.atlas);
+            handle.atlas.trim();
+        } else {
+            canvas.trim();
+        }
+        handle.last_frame = null;
+    }
 }
 
 pub export fn ailunia_zui_memory_info(self: ?*Handle, out_memory: ?*CMemory) callconv(.c) void {
     const handle = self orelse return;
     const out = out_memory orelse return;
-    const m = handle.canvas.memory();
+    const canvas = handle.canvas orelse {
+        out.* = std.mem.zeroes(CMemory);
+        return;
+    };
+    const m = canvas.memory();
     out.* = .{
         .swapchain = m.swapchain,
         .canvas = m.canvas,
@@ -680,6 +803,21 @@ test "a skipped frame retains the clear colour, while background changes and def
     try std.testing.expect(background.needsDamage(green));
     background.update(green, true, false);
     try std.testing.expect(!background.needsDamage(green));
+}
+
+test "an exact picture stays until its final output has advanced" {
+    const seen = [_]u64{ 2, 5, 0 };
+    try std.testing.expect(pictureInUse(&seen, &.{ 3, 5, 1 }));
+    try std.testing.expect(!pictureInUse(&seen, &.{ 3, 6, 1 }));
+    try std.testing.expect(!pictureInUse(&.{0}, &.{0}));
+}
+
+test "only canvases idle for two seconds can release resources" {
+    const delay = 2 * std.time.ns_per_s;
+    try std.testing.expect(!idleForTrim(null, delay));
+    try std.testing.expect(!idleForTrim(3, 2));
+    try std.testing.expect(!idleForTrim(1, delay));
+    try std.testing.expect(idleForTrim(1, delay + 1));
 }
 
 test "C ABI sizes match the public header" {

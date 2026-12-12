@@ -1,0 +1,70 @@
+#include "system/memory_trim.h"
+#include "tests/test_check.h"
+
+#include <cstdint>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+namespace {
+  // Keep the probe away from the headers and string literals used by the test.
+  struct alignas(65536) Probe {
+    unsigned char padding[256 * 1024];
+    unsigned char marker;
+    unsigned char trailing[256 * 1024 - 1];
+  };
+  constexpr Probe kReadOnlyData{.marker = 42};
+  constexpr std::uint64_t kPresent = 1ULL << 63;
+
+  std::uint64_t pageEntry(int fd, const void* pointer, long pageSize) {
+    std::uint64_t entry = 0;
+    const auto index = reinterpret_cast<std::uintptr_t>(pointer) / pageSize;
+    TEST_CHECK(::pread(fd, &entry, sizeof(entry), static_cast<off_t>(index * sizeof(entry))) == sizeof(entry));
+    return entry;
+  }
+}
+
+int main() {
+  const long page = ::sysconf(_SC_PAGESIZE);
+  TEST_CHECK(page > 0);
+  const int fd = ::open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC);
+  const auto* probe = &kReadOnlyData.marker;
+  const auto* value = static_cast<const volatile unsigned char*>(probe);
+  TEST_CHECK(*value == 42);
+  if (fd >= 0) TEST_CHECK(pageEntry(fd, probe, page) & kPresent);
+
+  // An unrelated private mapping can also appear as r--p, including after a write.
+  const int file = ::open("/proc/self/exe", O_RDONLY | O_CLOEXEC);
+  TEST_CHECK(file >= 0);
+  auto* data = static_cast<unsigned char*>(
+      ::mmap(nullptr, page * 3, PROT_READ | PROT_WRITE, MAP_PRIVATE, file, 0)
+  );
+  TEST_CHECK(data != MAP_FAILED);
+  ::close(file);
+  data[page * 2] = 99;
+  TEST_CHECK(::mprotect(data, page * 3, PROT_READ) == 0);
+  TEST_CHECK(::mprotect(data + page, page, PROT_NONE) == 0);
+  TEST_CHECK(*static_cast<volatile unsigned char*>(data) == 0x7f);
+  using namespace std::chrono_literals;
+  const auto now = memory_trim::Clock::now();
+  memory_trim::Schedule schedule(now);
+  TEST_CHECK(schedule.nextWakeMs(now) == 5000);
+  schedule.maybeRun(now + 4999ms);
+  TEST_CHECK(schedule.nextWakeMs(now + 4999ms) == 1);
+  TEST_CHECK(schedule.nextWakeMs(now + 5s) == 0);
+  schedule.maybeRun(now + 5s);
+  TEST_CHECK(schedule.deadline() == now + 35s);
+  schedule.rendered(now + 6s);
+  TEST_CHECK(schedule.deadline() == now + 10s);
+  schedule.rendered(now + 7s);
+  TEST_CHECK(schedule.deadline() == now + 11s);
+  schedule.rendered(now + 34s);
+  TEST_CHECK(schedule.deadline() == now + 35s);
+  if (fd >= 0) {
+    TEST_CHECK(!(pageEntry(fd, probe, page) & kPresent));
+    TEST_CHECK(pageEntry(fd, data, page) & kPresent);
+    ::close(fd);
+  }
+  TEST_CHECK(*value == 42 && data[page * 2] == 99);
+  TEST_CHECK(::munmap(data, page * 3) == 0);
+}

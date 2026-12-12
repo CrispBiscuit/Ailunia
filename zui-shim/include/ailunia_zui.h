@@ -180,6 +180,10 @@ int32_t ailunia_zui_resize(ailunia_zui* self, ailunia_zui_size size);
 int32_t ailunia_zui_picture(
     ailunia_zui* self, const char* key, uint32_t width, uint32_t height, const uint8_t* pixels);
 
+/* Edge-clamped, single-level texture for magnified backgrounds. */
+int32_t ailunia_zui_picture_exact(
+    ailunia_zui* self, const char* key, uint32_t width, uint32_t height, const uint8_t* pixels);
+
 void ailunia_zui_picture_drop(ailunia_zui* self, const char* key);
 
 /* 1 if the picture is present in the canvas atlas, 0 if it is missing. */
@@ -188,7 +192,13 @@ int32_t ailunia_zui_picture_present(ailunia_zui* self, const char* key);
 /* Evicts unused picture chunks until the atlas is under `limit_bytes`. */
 void ailunia_zui_picture_trim(ailunia_zui* self, uint64_t limit_bytes);
 
-/* Reports the canvas and shared atlas footprint in bytes. */
+/* Opt into retiring the Wayland swapchain while retaining the display atlas. */
+void ailunia_zui_set_idle_release(ailunia_zui* self, int allow);
+
+/* From the render loop only. Release idle canvas resources without waiting for a frame. */
+void ailunia_zui_trim_idle(void);
+
+/* Reports the canvas and shared atlas footprint in bytes. Zero if the canvas is dormant. */
 void ailunia_zui_memory_info(ailunia_zui* self, ailunia_zui_memory* out_memory);
 
 /*

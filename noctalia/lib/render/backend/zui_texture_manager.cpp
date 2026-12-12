@@ -30,27 +30,59 @@ namespace {
     }
   }
 
+  // Match zui Textures.store for single-level RGBA pictures. Unlike the
+  // coverage mip step, each odd edge is repeated, including on a 1px axis.
+  void fitAtlas(std::span<const std::uint8_t> src, ZuiTextureData& image) {
+    while (std::max(image.width, image.height) > ZuiTextureData::kLargestAtlasSide) {
+      const auto w = static_cast<std::size_t>(image.width);
+      const auto h = static_cast<std::size_t>(image.height);
+      const auto cols = (w + 1) / 2, rows = (h + 1) / 2;
+      const auto bytes = cols * rows * 4;
+      // After the first step every write precedes the next unread block.
+      if (image.data.empty()) image.data.resize(bytes);
+      for (std::size_t y = 0; y < rows; ++y) {
+        const auto* top = src.data() + 2 * y * w * 4;
+        const auto* bottom = 2 * y + 1 < h ? top + w * 4 : top;
+        for (std::size_t x = 0; x < cols; ++x) {
+          const auto left = 2 * x * 4, right = std::min(2 * x + 1, w - 1) * 4;
+          for (std::size_t c = 0; c < 4; ++c) {
+            const unsigned sum = top[left + c] + top[right + c] + bottom[left + c] + bottom[right + c];
+            image.data[(y * cols + x) * 4 + c] = static_cast<std::uint8_t>((sum + 2) / 4);
+          }
+        }
+      }
+      image.data.resize(bytes);
+      image.width = static_cast<int>(cols);
+      image.height = static_cast<int>(rows);
+      src = image.data;
+    }
+  }
+
 } // namespace
 
 ZuiTextureManager::ZuiTextureManager() = default;
 
-std::vector<std::uint8_t> ZuiTextureManager::packOpaque(std::span<const std::uint8_t> rgba) {
+std::shared_ptr<const ZuiTextureData>
+ZuiTextureManager::prepareOpaque(std::span<const std::uint8_t> rgba, int width, int height) {
+  if (width <= 0 || height <= 0 || rgba.size() != static_cast<std::uint64_t>(width) * height * 4) return {};
+  ZuiTextureData backup{.width = width, .height = height};
+  fitAtlas(rgba, backup);
 #ifdef AILUNIA_HAVE_LZ4
-  // The decoder still has the original pixels. Use them as-is if packing
-  // would save less than half the space, or for small icons.
+  if (!backup.data.empty()) rgba = backup.data;
+  // Skip small icons and keep the raw pixels if packing would save less than half.
   if (rgba.size() >= (1U << 20) && rgba.size() <= LZ4_MAX_INPUT_SIZE) {
     std::vector<std::uint8_t> packed(rgba.size() / 2);
     const int used = LZ4_compress_default(reinterpret_cast<const char*>(rgba.data()),
         reinterpret_cast<char*>(packed.data()), static_cast<int>(rgba.size()), static_cast<int>(packed.size()));
     if (used > 0) {
       packed.resize(used);
-      return packed;
+      backup.data = std::move(packed);
+      backup.packed = true;
     }
   }
-#else
-  (void)rgba;
 #endif
-  return {};
+  if (backup.data.empty()) return {};
+  return std::make_shared<ZuiTextureData>(std::move(backup));
 }
 
 const std::uint8_t* ZuiPicture::rgbaPixels(std::vector<std::uint8_t>& scratch) const {
@@ -100,15 +132,11 @@ const std::uint8_t* ZuiPicture::rgbaPixels(std::vector<std::uint8_t>& scratch) c
   return scratch.data();
 }
 
-TextureHandle ZuiTextureManager::loadPackedOpaque(std::span<const std::uint8_t> packed, int width, int height) {
+TextureHandle ZuiTextureManager::loadOpaque(const ZuiTextureData& backup) {
   const std::scoped_lock lock(m_mutex);
-  if (packed.empty() || width <= 0 || height <= 0) return {};
-  Record record;
-  record.width = width;
-  record.height = height;
-  record.data.assign(packed.begin(), packed.end());
-  record.packed = true;
-  return addRecord(std::move(record));
+  if (backup.data.empty() || backup.width <= 0 || backup.height <= 0) return {};
+  if (!backup.packed && backup.data.size() != static_cast<std::uint64_t>(backup.width) * backup.height * 4) return {};
+  return addRecord(backup);
 }
 
 ZuiTextureManager::~ZuiTextureManager() { cleanup(); }

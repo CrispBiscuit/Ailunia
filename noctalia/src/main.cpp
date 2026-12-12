@@ -277,7 +277,15 @@ int main(int argc, char* argv[]) {
   configureSharedLibrary();
 
 #if defined(__GLIBC__) && !defined(NOCTALIA_USE_JEMALLOC)
+#ifdef NOCTALIA_HAVE_ZUI
+  // Short-lived decode and script workers share one heap. Let large
+  // temporary images go back to the OS independently of that heap.
+  mallopt(M_ARENA_MAX, 1);
+  mallopt(M_MMAP_THRESHOLD, 64 * 1024);
+  mallopt(M_TRIM_THRESHOLD, 64 * 1024);
+#else
   mallopt(M_ARENA_MAX, 2);
+#endif
 #endif
 
   std::setlocale(LC_ALL, "");

@@ -127,7 +127,7 @@ PipeWire libraries/headers are sufficient to build Noctalia, but the PipeWire da
 
 Credential and encrypted-state persistence requires a Secret Service provider at runtime, such as GNOME Keyring, KWallet, or KeePassXC. `libsecret` is the client library and does not provide the session service by itself. Noctalia continues to run when no provider is available, but features requiring durable secrets cannot persist them. CalDAV accounts may instead read their password from one explicitly configured regular file, which supports secret provisioners such as agenix and sops-nix without installing a Secret Service provider. Google refresh tokens and other writable credentials still require Secret Service. Encrypted state, including clipboard history and the calendar event cache, may instead read one storage master key from an explicitly configured file.
 
-`jemalloc` is recommended but optional. It reduces memory fragmentation in long-running sessions, and on glibc systems it is used automatically when detected. Use Meson's `-Djemalloc=enabled` or `-Djemalloc=disabled` option to require or disable it explicitly.
+`jemalloc` is optional. With `-Djemalloc=auto`, Ailunia uses the system allocator for zui builds. GLES-only builds on glibc still use jemalloc when detected. Use `-Djemalloc=enabled` to opt in on glibc or `-Djemalloc=disabled` to use the system allocator explicitly. See the [same-machine comparison](../docs/16-memory.md).
 
 Sanitizer runtime packages are only needed for ASan/UBSan builds configured with `just configure asan`.
 

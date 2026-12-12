@@ -2,6 +2,7 @@
 
 #include "app/build_info.h"
 #include "app/main_loop.h"
+#include "system/memory_trim.h"
 #include "compositors/umbriel/umbriel_audio_provider.h"
 #include "config/config_types.h"
 #include "core/deferred_call.h"
@@ -62,17 +63,7 @@
 #include "system/system_monitor_service.h"
 
 #include <chrono>
-#include <cstring>
-#include <malloc.h>
-#ifdef NOCTALIA_USE_JEMALLOC
-#include <jemalloc/jemalloc.h>
-#endif
 #include <string_view>
-
-#ifdef NOCTALIA_USE_JEMALLOC
-#define NOCTALIA_STRINGIFY_HELPER(x) #x
-#define NOCTALIA_STRINGIFY(x) NOCTALIA_STRINGIFY_HELPER(x)
-#endif
 
 std::atomic<bool> Application::s_shutdownRequested{false};
 
@@ -226,20 +217,7 @@ void Application::run(const std::function<void()>& startupReadyCallback) {
     m_telemetryService.maybeSend(m_configService, m_httpClient, m_wayland);
   });
 
-#ifdef __GLIBC__
-  runStartupPhase("allocator_trim", [] {
-#ifdef NOCTALIA_USE_JEMALLOC
-    // jemalloc exports no malloc_trim; purge unused pages in every arena.
-    const int purgeResult =
-        mallctl("arena." NOCTALIA_STRINGIFY(MALLCTL_ARENAS_ALL) ".purge", nullptr, nullptr, nullptr, 0);
-    if (purgeResult != 0) {
-      kLog.warn("failed to purge jemalloc arenas: {}", std::strerror(purgeResult));
-    }
-#else
-    malloc_trim(0);
-#endif
-  });
-#endif
+  runStartupPhase("allocator_trim", memory_trim::purgeAllocator);
 
   m_polkitInitTimer.start(std::chrono::milliseconds(1000), [this] { syncPolkitAgent(); });
 
