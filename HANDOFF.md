@@ -12,7 +12,7 @@
 
 已推送插件修复至 `224b3f1`。`4d33a1c` 的构建 `1c56b777` 在 `135308Z-registry5-unit` 通过 222 项。`135928Z-registry5-check` 是首次和复启的事件数。`135430Z-host5-swap` 复现漏更，`140847Z-host5-fixed` 核对 `e6ec4cd`（`e757e17a`）四个入口。`142144Z-hot6-recover` 的 `90b585d4` 由 `hot6-report.py` 核对，16 个阶段均通过。该版未重复完整安装包长测。
 
-`135608Z-props5-check`、`140136Z-vertex5-pair`、`141048Z-soft5-pair` 均为诊断版。CPU 原型、着色器试验和未完成的图集改动保留本地。图集实验的 `path6-compile.log` 和改动前的 `scene6-red.log` 都记录了同一个场景测试中断，尚未核对双画布实测。
+`135608Z-props5-check`、`140136Z-vertex5-pair`、`141048Z-soft5-pair` 均为诊断版。[渲染实验](experiments/rendering/README.md)包含实测的 soft5、只验证链接的 soft6、采样脚本和图集补丁。未启用到正式构建。当前本地 3 个 Zig 文件已有该补丁，勿重复应用。`scene6-red.log` 和 `path6-compile.log` 分别为 79/80 和 81/82，均因同一个 scene 测试中断，双画布探针未运行。
 
 ## 核查索引
 

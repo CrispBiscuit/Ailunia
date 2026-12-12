@@ -21,5 +21,6 @@
 - [x] 核对 `4d33a1c` 构建的 222 项测试、首次与复启的实际文件事件和 Umbriel 会话。复现图层与桌面组件漏更，验证 `e6ec4cd` 四类入口更新。
 - [x] 对照 23 / 32 / 0 个 VM 的树和字典、顶点特化、CPU 合成原型。后者实测空闲 RSS 20.85 与 21.68 MiB，模糊和画质仍有差异，不作为默认后端。
 - [x] 核对改名、仅修模块和时间戳变化，保留[逐阶段证据](docs/assets/retained-entry-recovery.csv)。
+- [x] 将[实测 CPU 源码、后续原型和图集补丁](experiments/rendering/README.md)独立存放，核对源码哈希、两版链接、日历原图和补丁适用性。保持默认 Vulkan 构建。
 - [ ] 插件修复后的完整安装包尚未长测。双画布路径缓存回收、顶点特化动画、插件分配和 CPU 原型真实配置仍需复核。
 - [ ] [新版原机长测](https://github.com/lovesion/Ailunia/pull/3#issuecomment-7648363894)待维护者回复，单列 Intel 驱动、私有插件、原机主题和交换。

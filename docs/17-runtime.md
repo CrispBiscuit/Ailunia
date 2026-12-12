@@ -254,7 +254,7 @@ A、B 对应的合成器在 shell 启动之前已经相差约 89 MiB 文件 PSS�
 
 ### 两个独立的渲染试验
 
-以下改动只用于评估可行性。发布程序继续使用原 Vulkan 路径。测试在 1280×720、1× 的离线 CachyOS 虚拟机中进行，正常时钟，无插件 VM。每组按 A1、B1、B2、A2 顺序独立启动。A 是该组的原始程序，B 是诊断程序。两组 A 的构建不同。
+以下改动只用于评估可行性。发布程序继续使用原 Vulkan 路径。[CPU 原型源码、日历实拍和构建方法](../experiments/rendering/README.md)单独存放。测试在 1280×720、1× 的离线 CachyOS 虚拟机中进行，正常时钟，无插件 VM。每组按 A1、B1、B2、A2 顺序独立启动。A 是该组的原始程序，B 是诊断程序。两组 A 的构建不同。
 
 **顶点着色器特化**。在软件 Vulkan 上，两组顶栏窗口的匿名 PSS 中位数分别降低 2,244 和 2,488 KiB，RSS 分别降低 164 和 1,956 KiB。第二组打开日历后的整个顶栏下方有 0.3422% 的像素通道差超过 8。尚未完成动画和全部绘制路径的核对。[阶段汇总](assets/vertex-idle.csv) · [逐点采样](assets/vertex-samples.csv) · [画面](assets/vertex-pixels.csv) · [时延](assets/vertex-timings.csv)
 
