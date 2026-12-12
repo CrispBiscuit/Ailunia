@@ -1703,7 +1703,8 @@ if build_tests
   ipc_cli_python = find_program('python3', required: false)
   if ipc_cli_python.found()
     test('ipc_cli', ipc_cli_python,
-      args: [files('tests/ipc_cli_test.py'), noctalia_exe, ailunia_ctl],
+      args: [files('tests/ipc_cli_test.py'), noctalia_exe.full_path(), ailunia_ctl.full_path()],
+      depends: [noctalia_exe, ailunia_ctl],
       workdir: meson.project_source_root(),
     )
   endif

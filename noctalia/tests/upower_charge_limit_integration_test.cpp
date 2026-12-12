@@ -13,6 +13,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <poll.h>
 #include <sdbus-c++/sdbus-c++.h>
 #include <string>
 #include <thread>
@@ -29,11 +30,11 @@ namespace {
   public:
     FakeBattery(
         sdbus::IConnection& connection, std::string path, std::string nativePath, std::string model, bool powerSupply,
-        bool registerChargeMethod, bool unregisterBeforeFirstIntrospection
+        bool registerChargeMethod, bool unregisterBeforeFirstIntrospection, sdbus::IObject*& removeAfterDispatch
     )
         : connection(connection), path(std::move(path)), nativePath(std::move(nativePath)), model(std::move(model)),
           powerSupply(powerSupply), chargeMethodRegistered(registerChargeMethod),
-          unregisterBeforeFirstIntrospection(unregisterBeforeFirstIntrospection) {
+          unregisterBeforeFirstIntrospection(unregisterBeforeFirstIntrospection), removeAfterDispatch(removeAfterDispatch) {
       registerObject();
     }
 
@@ -70,7 +71,10 @@ namespace {
                   supported = thresholdSupported;
                 }
                 if (shouldUnregister) {
-                  object->unregister();
+                  // Don't destroy the active getter and its vtable on the
+                  // D-Bus dispatch stack. The fake will disappear before
+                  // the next request (Introspect) is processed.
+                  removeAfterDispatch = object.get();
                 }
                 return supported;
               }),
@@ -182,6 +186,7 @@ namespace {
     mutable std::mutex stateMutex;
     bool chargeMethodRegistered = true;
     bool unregisterBeforeFirstIntrospection = false;
+    sdbus::IObject*& removeAfterDispatch;
     bool thresholdSupported = true;
     bool thresholdEnabled = false;
     std::uint32_t supportedSettings = 3;
@@ -210,10 +215,18 @@ namespace {
               sdbus::registerProperty("OnBattery").withGetter([] { return false; })
           )
           .forInterface(kManagerInterface);
-      connection->enterEventLoopAsync();
+      worker = std::jthread([this](std::stop_token stop) {
+        while (!stop.stop_requested()) {
+          const bool processed = connection->processPendingEvent();
+          if (auto* object = std::exchange(removeAfterDispatch, nullptr)) object->unregister();
+          if (!processed) {
+            const auto data = connection->getEventLoopPollData();
+            pollfd fds[] = {{data.fd, static_cast<short>(data.events), 0}, {data.eventFd, POLLIN, 0}};
+            (void)::poll(fds, 2, 10);
+          }
+        }
+      });
     }
-
-    ~FakeUPower() { connection->leaveEventLoop(); }
 
     FakeBattery& addBattery(
         const std::string& id, std::string model, bool emitSignal = false, bool powerSupply = true,
@@ -223,7 +236,7 @@ namespace {
       batteries.push_back(
           std::make_unique<FakeBattery>(
               *connection, path, "NOCTALIA_TEST_" + id, std::move(model), powerSupply, registerChargeMethod,
-              unregisterBeforeFirstIntrospection
+              unregisterBeforeFirstIntrospection, removeAfterDispatch
           )
       );
       {
@@ -259,6 +272,8 @@ namespace {
     std::mutex pathsMutex;
     std::vector<sdbus::ObjectPath> paths;
     std::vector<std::unique_ptr<FakeBattery>> batteries;
+    sdbus::IObject* removeAfterDispatch = nullptr; // Only the fake's event loop accesses this.
+    std::jthread worker; // Stop and join before destroying the fake objects.
   };
 
   template <typename Predicate> void drainUntil(SystemBus& bus, Predicate&& predicate) {
