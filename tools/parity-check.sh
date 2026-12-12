@@ -47,12 +47,6 @@ check() {
         "AILUNIA_LOCK_DISABLE_SCREENCOPY=1"
       )
     fi
-    if [ "$surface" = "screen-recorder-overlay" ]; then
-      args+=(
-        "AILUNIA_PLUGIN_ID=noctalia/screen_recorder"
-        "AILUNIA_PLUGIN_PATH=$HOME/.local/state/noctalia/plugins/materialized/official/screen_recorder"
-      )
-    fi
     if [ "$name" = "lockscreen" ]; then
       args+=("AILUNIA_LOCK=1" "AILUNIA_LOCK_WAIT=8" "AILUNIA_LOCK_TRANSITION_MS=0")
     fi

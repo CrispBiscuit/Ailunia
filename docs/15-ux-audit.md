@@ -63,4 +63,67 @@
 
 截图脚本在开启作业控制时也能清理子进程，显式指定错误的可执行文件、缺少录屏插件或必需 IPC 指令失败时会报错。测试只重用带自身标记的目录，并对并发运行加锁。实测已有文件得到保留、忙目录被拒绝，释放后可复用。[截图入口](../tools/zui-app-check.sh)
 
-**其余体验风险。** zui 的加载动画接口仍是空实现，等待中的控件缺少旋转提示。通用进度环直接调用 GLES 程序，zui 路径需要单独的绘制实现。zui 图片路径没有消费 GLES 支持的饱和度和两种遮罩着色标志。半透明卡片下的阴影内部扣除和附着边缘形状仍与 GLES 有实现差异。这些项目与本次已复现的整块日历底板问题分别记录。[zui 后端](../noctalia/lib/render/backend/zui_render_backend.cpp) · [进度环](../noctalia/lib/render/scene/ring_node.cpp) · [原交接](../HANDOVER.md)
+## 默认 zui 后端的进度提示和图片绘制 · 2026-12-12
+
+以合入 PR #2 的 `master@b8d75c5` 为基线。维护者已在笔记本上[确认分数缩放修复](https://github.com/lovesion/Ailunia/pull/2#pullrequestreview-6304908132)。以下新增用例在 CachyOS 虚拟机的 headless umbriel 中运行。
+
+### 插件进度环与加载动画
+
+从仓库根目录执行下面的命令。用同一份脚本和测试插件，把 `NOCTALIA_BIN` 换成基线程序即可复现崩溃。把 `AILUNIA_RENDERER` 换为 `gles` 可取参考图。
+
+```bash
+NOCTALIA_BIN="$PWD/noctalia/build-rel/ailunia" AILUNIA_RUN_DIR="$(mktemp -d)" \
+  AILUNIA_SECONDS=0 AILUNIA_STATIC_BAR=1 AILUNIA_RENDERER=zui \
+  AILUNIA_SURFACE=plugin-custom AILUNIA_PLUGIN_ID=local/progress-review \
+  AILUNIA_PLUGIN_PATH="$PWD/tests/fixtures/plugins/progress-review" \
+  AILUNIA_PLUGIN_PANEL=local/progress-review:panel tools/zui-app-check.sh
+```
+
+- 旧版在 zui 下调用 GLES 的 RingProgram，报 `glCreateShader failed` 后退出。旧脚本仍把黑屏视为成功。现在截图后再次检查进程与致命错误，同一旧程序返回 1。
+- 进度环按后端绘制。zui 用原生弧线，GLES 保留原有着色器。[测试插件](../tests/fixtures/plugins/progress-review/panel.luau)覆盖 0、25%、50%、75%、100%、非正方形、半透明与全透明。最终程序在 1280 × 720 输出中 `(374,66)–(894,304)` 的双后端差异为 1.17%，平均误差为 0.079%。差异像素指 RGB 任一通道相差超过 8。
+- 用 `ailunia msg panel-open test` 打开内置测试面板，加载指示器原来是空白。间隔约 290 ms 截两帧，`(459,362)–(487,390)` 的 784 个像素中，旧版 0 个变化，首次修复后 178 个变化，最终程序 172 个变化。
+
+![CachyOS 中的进度环测试面板，上排从空轨道到完整圆环，下排包含非正方形与半透明样例](assets/zui-rings.png)
+
+### 图片、背景与阴影
+
+- 1.25× 下的六块实色样本依次检查原色、去饱和、亮度与透明度、Alpha 遮罩、亮度遮罩、去饱和后乘色。中心 RGB 均与 GLES 一致，分别为 `255/0/0`、`54/54/54`、`64/0/0`、`0/255/0`、`0/76/0`、`0/0/54`。第三项与去饱和可复用原图，图片边框也跟随节点透明度。
+- 在上节的 101 × 103 逻辑表面上重放相同的 16 帧。画面只在第 1、5、13 帧改变。旧版提交 8 个缓冲区，修复后提交 3 个，其余 13 帧仅提交回调。每次提交都保持 126.25 × 128.75 的裁剪。只改变清屏色时，旧版从黄切绿会多显示一帧黄色，修复后当帧变绿。延迟上传仍会触发重绘。
+- 白底上绘制 50% 不透明度的白卡片，阴影不透明度 27.5%，模糊半径 12。影子的位置已包含方向偏移，旧版再次偏移且内部仍着色。现在复用单通道图集中的四角与四条边，宽高和颜色变化无需另存整面板遮罩。1.25× 输出中心的 122 × 124 像素与 GLES 对比如下。
+
+| 逻辑宽高、圆角与阴影偏移 | 旧版中心灰度 → 修复后（参考 255） | 差异像素 | 平均误差 |
+| --- | ---: | ---: | ---: |
+| 64 × 62，半径 12，向下 2 | 220 → 255 | 40.78% → 0.52% | 5.152% → 0.132% |
+| 88 × 35，半径 12，向下 2 | 221 → 255 | 31.09% → 0.30% | 3.924% → 0.100% |
+| 64 × 62，四角 5/14/4/9，向左上各 2 | 220 → 255 | 47.12% → 0.42% | 5.387% → 0.101% |
+
+这条阴影路径覆盖能容纳四角的普通凸角卡片。凹角、带额外排除区的附着边缘、过小的图形或图集不可用时沿用原路径。图片上的渐变遮色、其他自定义 GL 节点亦未纳入这组对照。[命令和缓存层测试](../noctalia/tests/zui_commands_test.cpp) · [像素测试](../noctalia/tests/zui_texture_keys_test.cpp) · [图片留存实测](16-memory.md)
+
+### 缓存面板重放
+
+模拟内层面板保存红色图像、外层面板引用该层。随后原纹理更新为蓝色，图集淘汰红色版本，重放外层仍能取回红图。释放外层后，图集中只剩蓝图。没有缓存层引用的流式图片原位更新时，旧键同样会释放。
+
+测试还模拟一次重新上传返回 `AILUNIA_ZUI_ERROR_OUT_OF_MEMORY`。最初的重放代码遇到失败就返回，连独立背景也消失。现在保留同层其余内容，下次重放可以恢复图片。这是注入错误码的命令级测试，未在真实显卡上制造内存耗尽。
+
+### 本轮验收
+
+CachyOS 中在程序 `ffa54597` 对应的构建上运行 215 项 Meson 测试，215 项通过。随后只改主程序分配器参数和缓存层上传失败时的处理，分别重跑了 `config_validate_cli`，以及 `zui_commands`、`zui_texture_keys`、`ui_tree_reconciler`。另有 3 项 Zig 测试、无 LZ4 路径测试通过。禁用 zui 宏后检查了 3 个相关编译单元的语法。真实 GLES 绘制使用双后端构建。
+
+录屏复验发现 `parity-check.sh` 会覆盖调用者传入的 `AILUNIA_PLUGIN_PATH`，导致标作本地补丁的测试仍然使用官方版。现在与历史截图检查共用 `zui-app-check.sh` 的路径选择。可按以下命令指定包含 `plugin.toml` 的本地副本，省略 `AILUNIA_PLUGIN_PATH` 则使用已安装的录屏插件。
+
+```bash
+AILUNIA_PARITY_ONLY=screen-recorder-overlay \
+  AILUNIA_PLUGIN_PATH=/path/to/screen_recorder tools/parity-check.sh --gate
+```
+
+最终程序 `c99bea4`（二进制 SHA-256 前缀 `f69f8247`）沿用现有截图与门限。录屏使用修正后的脚本单独重测，其余项目沿用原批次。[各项裁剪区、退出状态和差异](assets/zui-render-checks.csv)
+
+| 检查 | 已安装的官方录屏插件 1.6.1 | 仅替换本地录屏副本 |
+| --- | --- | --- |
+| 历史截图 | 19/20 | 20/20，录屏差异 0.00%，平均误差 0.000% |
+| zui 对照 GLES | 19/20 | 20/20，录屏差异 1.97%，平均误差 0.220% |
+| 插件入口 | 27/28，无跳过 | 失败的录屏图层单独重测 1/1 |
+
+官方版选区下方的亮度仍为原图的 100%，两套画面检查都在像素比较前拒绝该图，因此表格中该项没有差异百分比。无效路径因缺少清单被拒绝。zui 与 GLES 测试目录里实际加载的 `region_overlay.luau` 均与指定副本的 SHA-256 一致，官方安装文件的测试前后哈希相同。插件修复仅留本地。
+
+插件检查包含 10 个面板、12 个顶栏组件、4 个桌面组件和 2 个图层。条件触发的 `local/ailunia-fixture:layer` 仅核对加载。社区版 `lovesion/liuguang` 两个入口通过，笔记本的私有版本仍待核对。
