@@ -61,6 +61,9 @@ namespace scripting {
 
     void start(std::string chunkName, std::string source, ScriptSnapshot snapshot);
     void reload(std::string chunkName, std::string source, ScriptSnapshot snapshot);
+    // Check the entry and its successfully loaded dependencies after a directory swap.
+    bool sourcesMatch(std::string_view source) const;
+    bool modulesMatch() const;
     [[nodiscard]] bool enqueueUpdate(ScriptSnapshot snapshot);
     [[nodiscard]] bool enqueueCall(std::string functionName, ScriptSnapshot snapshot);
     // Calls a global with an arbitrary argument list. Each ScriptArg arrives in

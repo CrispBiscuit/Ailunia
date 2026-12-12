@@ -18,10 +18,12 @@ namespace scripting {
 
     void start(FileWatcher* watcher, std::filesystem::path entryPath, FileWatcher::Callback callback);
     void stop();
-    void setModulePaths(std::span<const std::filesystem::path> paths);
+    // While a load is incomplete, keep the last working dependencies as
+    // recovery watches in addition to this attempt's successful requires.
+    void setModulePaths(std::span<const std::filesystem::path> paths, bool incomplete = false);
 
   private:
-    void rebuild();
+    void rebuild(std::span<const std::filesystem::path> partial = {});
 
     FileWatcher* m_watcher = nullptr;
     std::filesystem::path m_entryPath;
@@ -29,6 +31,7 @@ namespace scripting {
     std::vector<std::filesystem::path> m_modulePaths;
     std::vector<FileWatcher::WatchId> m_watchIds;
     bool m_active = false;
+    bool m_incomplete = false;
   };
 
 } // namespace scripting

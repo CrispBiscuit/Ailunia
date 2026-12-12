@@ -7,6 +7,7 @@
 #include "scripting/plugin_registry.h"
 #include "scripting/plugin_script_watcher.h"
 #include "scripting/plugin_service_host.h"
+#include "scripting/plugin_source_paths.h"
 #include "scripting/plugin_state_store.h"
 #include "scripting/script_api_context.h"
 #include "scripting/script_runtime.h"
@@ -532,6 +533,164 @@ int main() {
   ::setenv("NOCTALIA_CONFIG_HOME", (root / "config").c_str(), 1);
   ::setenv("NOCTALIA_STATE_HOME", (root / "state").c_str(), 1);
   ::setenv("NOCTALIA_DATA_HOME", (root / "data").c_str(), 1);
+  {
+    // A source update installs a new directory at the old path. Its entry
+    // names, manifest bytes, script lengths and mtimes stay the same.
+    const auto home = root / "service-swap";
+    const auto live = home / "source/service-swap";
+    const auto staged = home / "next/service-swap";
+    const auto backup = home / "previous";
+    const auto entry = live / "service.luau";
+    const auto script = [](int value) {
+      return "local function value() return " + std::to_string(value)
+          + " end\n"
+            "local revision = -1\n"
+            "function onOutputsChanged() noctalia.state.set('checked', revision) end\n"
+            "function onEnable() noctalia.state.set('lazy', require('./lib/lazy.luau')) end\n"
+            "revision = value() + require('./lib/value.luau')\n"
+            "noctalia.state.set('revision', revision)\n";
+    };
+    for (const auto& dir : {live, staged}) {
+      TEST_CHECK(writeText(
+          dir / "plugin.toml",
+          "id = 'test/service-swap'\nname = 'Directory swap'\nversion = '1.0.0'\nplugin_api = 22\n"
+          "[[service]]\nid = 'service'\nentry = 'service.luau'\n"
+          "[[service]]\nid = 'sibling'\nentry = 'sibling.luau'\n"
+      ));
+      TEST_CHECK(writeText(dir / "lib/value.luau", "return 0\n"));
+      TEST_CHECK(writeText(dir / "service.luau", script(dir == live ? 1 : 2)));
+      // Keep a second reference to the same directory watch. Reattaching just
+      // the modified entry must not reuse the now-dead watch descriptor.
+      TEST_CHECK(writeText(
+          dir / "sibling.luau",
+          "local loads = (noctalia.state.get('sibling_loads') or 0) + 1\n"
+          "noctalia.state.set('sibling_loads', loads)\n"
+          "function onOutputsChanged() noctalia.state.set('sibling_reply', loads) end\n"
+      ));
+    }
+    for (const auto* file : {"plugin.toml", "service.luau", "sibling.luau"}) {
+      std::filesystem::last_write_time(staged / file, std::filesystem::last_write_time(live / file));
+    }
+
+    auto& registry = scripting::PluginRegistry::instance();
+    scripting::PluginRegistry saved;
+    std::swap(registry, saved);
+    registry.setSources({live.parent_path()});
+    registry.scan();
+    auto& state = scripting::PluginStateStore::instance();
+    FileWatcher watcher;
+    TEST_CHECK(watcher.fd() >= 0);
+    const auto awaitRevision = [&](const char* expected) {
+      return drainUntil([&] {
+        watcher.dispatch();
+        return state.get("test/service-swap", "revision") == expected;
+      });
+    };
+    {
+      scripting::PluginServiceHost host(api, nullptr, nullptr, &watcher);
+      // A state write in the chunk can precede delivery of its load result.
+      // Queue a second event on each VM and drain the results posted before
+      // those events ran. The first function survives even a failed require.
+      const auto checkLoaded = [&](const char* expected) {
+        state.set("test/service-swap", "checked", "null");
+        state.set("test/service-swap", "sibling_reply", "null");
+        host.onOutputChange();
+        TEST_CHECK(drainUntil([&] {
+          return state.get("test/service-swap", "checked") == expected
+              && state.get("test/service-swap", "sibling_reply") == "1";
+        }));
+        for (auto& callback : DeferredCall::takePending()) {
+          callback();
+        }
+        TEST_CHECK(state.get("test/service-swap", "sibling_loads") == "1");
+      };
+      host.start({});
+      TEST_CHECK(awaitRevision("1"));
+      checkLoaded("1");
+
+      // Mirror replaceDirectory(), followed by refreshAfterExport() and
+      // Application's onChanged callback. No Git, remote source or config write.
+      std::filesystem::rename(live, backup);
+      std::filesystem::rename(staged, live);
+      std::filesystem::remove_all(backup);
+      registry.scan();
+      const auto resolved = registry.resolve("test/service-swap:service");
+      TEST_CHECK(resolved && resolved->sourcePath == entry && resolved->manifest->version == "1.0.0");
+      host.refresh({});
+      TEST_CHECK(awaitRevision("2"));
+
+      // A subsequent edit must reach the new watch, even with a sibling.
+      TEST_CHECK(writeText(entry, script(3)));
+      TEST_CHECK(awaitRevision("3"));
+      checkLoaded("3");
+
+      // Swap only a required module. Its directory and the service's parent
+      // are both new, even though no entry script or manifest changed.
+      const auto next = home / "modules-only";
+      std::filesystem::copy(live, next, std::filesystem::copy_options::recursive);
+      const auto module = live / "lib/value.luau";
+      TEST_CHECK(writeText(next / "lib/value.luau", "return 1\n"));
+      std::filesystem::last_write_time(next / "lib/value.luau", std::filesystem::last_write_time(module));
+      std::filesystem::rename(live, home / "old-again");
+      std::filesystem::rename(next, live);
+      registry.scan();
+      host.refresh({});
+      TEST_CHECK(awaitRevision("4"));
+      TEST_CHECK(writeText(module, "return 2\n"));
+      TEST_CHECK(awaitRevision("5"));
+      checkLoaded("5");
+
+      const auto replaceModules = [&](std::string_view value, std::string_view lazy) {
+        std::filesystem::copy(live, staged, std::filesystem::copy_options::recursive);
+        TEST_CHECK(writeText(staged / "lib/value.luau", value));
+        TEST_CHECK(writeText(staged / "lib/lazy.luau", lazy));
+        std::filesystem::rename(live, backup);
+        std::filesystem::rename(staged, live);
+        std::filesystem::remove_all(backup);
+        registry.scan();
+        host.refresh({});
+      };
+
+      // The failing module never enters the new VM's successful require set.
+      // Its repair must still be noticed, without rewriting the entry script.
+      replaceModules("return (\n", "return 1\n");
+      checkLoaded("-1");
+      TEST_CHECK(writeText(module, "return 3\n"));
+      TEST_CHECK(awaitRevision("6"));
+      checkLoaded("6");
+
+      // A second directory swap can repair the same failure too. Its entry
+      // bytes are identical and the failed VM has no successful modules.
+      replaceModules("return (\n", "return 1\n");
+      checkLoaded("-1");
+      replaceModules("return 4\n", "return 1\n");
+      TEST_CHECK(awaitRevision("7"));
+      checkLoaded("7");
+
+      // Hold an event after it read the old module and before collectResult
+      // can report it. No old watch exists for this first lazy require.
+      std::binary_semaphore entered(0), resume(0);
+      constexpr std::uint64_t watcherToken = 0;
+      state.watch("test/service-swap", "lazy", watcherToken, [&](const std::string&) {
+        entered.release();
+        TEST_CHECK(resume.try_acquire_for(std::chrono::seconds(2)));
+      });
+      host.enablePlugin("test/service-swap");
+      TEST_CHECK(entered.try_acquire_for(std::chrono::seconds(2)));
+      TEST_CHECK(state.get("test/service-swap", "lazy") == "1");
+      state.removeWatchers(watcherToken);
+      state.set("test/service-swap", "revision", "null");
+      replaceModules("return 4\n", "return 2\n");
+      resume.release();
+      TEST_CHECK(awaitRevision("7"));
+      checkLoaded("7");
+      host.enablePlugin("test/service-swap");
+      TEST_CHECK(drainUntil([&] { return state.get("test/service-swap", "lazy") == "2"; }));
+      checkLoaded("7");
+    }
+    std::swap(registry, saved);
+  }
+
   const auto modulePluginDir = root / "module-plugin";
   TEST_CHECK(
       writeText(modulePluginDir / "main.luau", "return true\n")
@@ -1145,6 +1304,85 @@ int main() {
       TEST_CHECK(reconciliations == 5);
       config.forceReload();
       TEST_CHECK(reconciliations == 5);
+
+      // Validation and the live registry share immutable revisions. Loading a
+      // different revision into the cache cannot invalidate either registry.
+      auto& live = scripting::PluginRegistry::instance();
+      scripting::PluginRegistry candidate;
+      scripting::applyPluginSourcesToRegistry(candidate, config.config().plugins);
+      const auto* first = candidate.findManifest("test/plugin");
+      TEST_CHECK(first != nullptr && first == live.findManifest("test/plugin"));
+      TEST_CHECK(writeText(path, provider));
+      scripting::PluginRegistry edited;
+      scripting::applyPluginSourcesToRegistry(edited, config.config().plugins);
+      TEST_CHECK(edited.hasEntry("test/plugin:search") && !candidate.hasEntry("test/plugin:search"));
+      TEST_CHECK(writeText(path, original));
+      manager.refresh();
+      TEST_CHECK(reconciliations == 5 && live.findManifest("test/plugin") == first);
+
+      // A one-off export check must not populate either a positive or a
+      // negative cache entry. Keep the original revision alive for comparison.
+      const auto staged = root / "staging" / "plugin.toml";
+      TEST_CHECK(writeText(staged, original));
+      const auto originalFile = scripting::readPluginManifestFile(staged, nullptr);
+      TEST_CHECK(originalFile != nullptr);
+      TEST_CHECK(writeText(staged, provider));
+      auto parsed = scripting::parseStagedPluginManifest(staged, nullptr);
+      TEST_CHECK(parsed && parsed->findEntry("search") != nullptr);
+      TEST_CHECK(writeText(staged, original));
+      TEST_CHECK(scripting::readPluginManifestFile(staged, nullptr) == originalFile);
+      TEST_CHECK(writeText(staged, "id = ["));
+      std::string stageError;
+      TEST_CHECK(!scripting::parseStagedPluginManifest(staged, &stageError) && !stageError.empty());
+      TEST_CHECK(writeText(staged, original));
+      TEST_CHECK(scripting::readPluginManifestFile(staged, nullptr) == originalFile);
+
+      // Identical bytes at a higher-priority path still change the source
+      // directory. An edit below the winner must not trigger reconciliation.
+      const auto local = scripting::plugin_paths::localSourceRoot();
+      TEST_CHECK(local.parent_path().parent_path() == root / "data");
+      const auto shadow = local / "plugin/plugin.toml";
+      TEST_CHECK(writeText(shadow, original));
+      config.forceReload();
+      TEST_CHECK(reconciliations == 6 && live.findPluginDir("test/plugin") == shadow.parent_path());
+      TEST_CHECK(writeText(path, provider));
+      config.forceReload();
+      TEST_CHECK(reconciliations == 6 && !live.hasEntry("test/plugin:search"));
+
+      // A broken or unsupported higher-priority copy cannot hide the valid one.
+      TEST_CHECK(writeText(shadow, "id = ["));
+      config.forceReload();
+      TEST_CHECK(reconciliations == 7 && live.hasEntry("test/plugin:search"));
+      TEST_CHECK(live.findPluginDir("test/plugin") == path.parent_path());
+      TEST_CHECK(writeText(
+          shadow, "id = \"test/plugin\"\nname = \"Newer\"\nversion = \"1.0.0\"\nplugin_api = 99999\n"
+      ));
+      config.forceReload();
+      TEST_CHECK(reconciliations == 7 && live.hasEntry("test/plugin:search"));
+
+      // A direct scan does not replace the manager's last published snapshot.
+      TEST_CHECK(writeText(shadow, original));
+      live.scan();
+      TEST_CHECK(!live.hasEntry("test/plugin:search"));
+      manager.refresh();
+      TEST_CHECK(reconciliations == 8);
+      TEST_CHECK(std::filesystem::remove(shadow));
+      config.forceReload();
+      TEST_CHECK(reconciliations == 9 && live.hasEntry("test/plugin:search"));
+      std::string openError;
+      TEST_CHECK(!scripting::parsePluginManifest(shadow, &openError) && !openError.empty());
+      std::string registryError;
+      TEST_CHECK(!scripting::readPluginManifestFile(shadow, &registryError) && registryError == openError);
+      TEST_CHECK(std::filesystem::create_directory(shadow));
+      manager.refresh();
+      TEST_CHECK(reconciliations == 9 && live.hasEntry("test/plugin:search"));
+      TEST_CHECK(std::filesystem::remove(shadow));
+      TEST_CHECK(writeText(shadow, original));
+      TEST_CHECK(scripting::readPluginManifestFile(shadow, nullptr) != nullptr);
+      TEST_CHECK(std::filesystem::remove(shadow));
+      TEST_CHECK(writeText(path, original));
+      config.forceReload();
+      TEST_CHECK(reconciliations == 10 && !live.hasEntry("test/plugin:search"));
       manager.setOnChanged({});
     }
 

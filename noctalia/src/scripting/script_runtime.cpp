@@ -310,6 +310,8 @@ namespace scripting {
     std::vector<std::chrono::steady_clock::time_point> errorHistory;
     // Modules already published to subscribers; a fresh host resets it to 0.
     std::size_t reportedModuleCount = 0;
+    std::vector<LuauHost::LoadedModule> loadedModules;
+    bool loadedSuccessfully = false;
     ScriptResult replayState;
     bool replayStateReady = false;
     bool scheduled = false;
@@ -586,6 +588,8 @@ namespace scripting {
         if (replacesHost) {
           lastChunkName = event.chunkName;
           lastSource = event.source;
+          loadedModules.clear();
+          loadedSuccessfully = false;
           ++generation;
           event.generation = generation;
           queue.clear();
@@ -1144,6 +1148,10 @@ namespace scripting {
       const bool onKeyPresent = host != nullptr && host->hasGlobal("onKey");
       {
         std::scoped_lock lock(mutex);
+        if (event.generation != generation) {
+          return result;
+        }
+        loadedSuccessfully = result.ok;
         hasOnIpc = result.hasOnIpc;
         hasOnIpcKnown = true;
         hasOnActivate = onActivatePresent;
@@ -1213,7 +1221,16 @@ namespace scripting {
       if (host != nullptr && host->loadedModuleCount() != reportedModuleCount) {
         reportedModuleCount = host->loadedModuleCount();
         result.modulePathsKnown = true;
-        result.modulePaths = host->loadedModulePaths();
+        auto modules = host->loadedModules();
+        result.modulePaths.reserve(modules.size());
+        for (const auto& module : modules) {
+          result.modulePaths.emplace_back(module.path);
+        }
+        std::ranges::sort(result.modulePaths);
+        std::scoped_lock lock(mutex);
+        if (event.generation == generation) {
+          loadedModules = std::move(modules);
+        }
       }
 
       if (result.patch.updateIntervalMs.has_value()) {
@@ -1530,6 +1547,31 @@ namespace scripting {
             .snapshot = std::move(snapshot),
             .budget = kCallBudget,
         });
+  }
+
+  bool ScriptRuntime::sourcesMatch(std::string_view source) const {
+    if (!m_state) {
+      return false;
+    }
+    {
+      std::scoped_lock lock(m_state->mutex);
+      if (!m_state->loadedSuccessfully || source != m_state->lastSource) {
+        return false;
+      }
+    }
+    return modulesMatch();
+  }
+
+  bool ScriptRuntime::modulesMatch() const {
+    if (!m_state) {
+      return false;
+    }
+    std::vector<LuauHost::LoadedModule> modules;
+    {
+      std::scoped_lock lock(m_state->mutex);
+      modules = m_state->loadedModules;
+    }
+    return std::ranges::all_of(modules, &LuauHost::LoadedModule::matchesDisk);
   }
 
   bool ScriptRuntime::hasOnIpc() const {

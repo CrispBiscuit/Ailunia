@@ -49,6 +49,7 @@
 #include <limits>
 #include <mutex>
 #include <nlohmann/json.hpp>
+#include <sodium/crypto_hash_sha256.h>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -4150,14 +4151,29 @@ bool LuauHost::callGlobalInternal(const char* name, int args, std::chrono::milli
   return callWithBudget(name, args, 0, budget);
 }
 
-std::vector<std::filesystem::path> LuauHost::loadedModulePaths() const {
-  std::vector<std::filesystem::path> paths;
-  paths.reserve(m_modulePaths.size());
-  for (const auto& path : m_modulePaths) {
-    paths.emplace_back(path);
+static auto moduleDigest(std::string_view bytes) {
+  std::array<unsigned char, crypto_hash_sha256_BYTES> digest;
+  crypto_hash_sha256(digest.data(), reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size());
+  return digest;
+}
+
+bool LuauHost::LoadedModule::matchesDisk() const {
+  std::ifstream file(path, std::ios::binary);
+  if (!file) {
+    return false;
   }
-  std::ranges::sort(paths);
-  return paths;
+  std::ostringstream source;
+  source << file.rdbuf();
+  return source && moduleDigest(source.view()) == digest;
+}
+
+std::vector<LuauHost::LoadedModule> LuauHost::loadedModules() const {
+  std::vector<LoadedModule> modules;
+  modules.reserve(m_moduleCache.size());
+  for (const auto& [path, entry] : m_moduleCache) {
+    modules.push_back({path, entry.digest});
+  }
+  return modules;
 }
 
 std::filesystem::path LuauHost::requireBaseDir(lua_State* L) const {
@@ -4233,7 +4249,7 @@ bool LuauHost::pushRequiredModule(lua_State* L, std::string_view request, std::s
   const std::string moduleKey = modulePath.string();
 
   if (const auto cached = m_moduleCache.find(moduleKey); cached != m_moduleCache.end()) {
-    lua_getref(L, cached->second);
+    lua_getref(L, cached->second.reference);
     return true;
   }
   if (const auto cycle = std::ranges::find(m_moduleStack, moduleKey); cycle != m_moduleStack.end()) {
@@ -4370,8 +4386,7 @@ bool LuauHost::pushRequiredModule(lua_State* L, std::string_view request, std::s
 
   // Recorded only once the module is fully loaded, so a failed require never enters
   // the cache or the watch set.
-  m_moduleCache.emplace(moduleKey, lua_ref(L, -1));
-  m_modulePaths.insert(moduleKey);
+  m_moduleCache.emplace(moduleKey, CachedModule{lua_ref(L, -1), moduleDigest(source)});
   return true;
 }
 

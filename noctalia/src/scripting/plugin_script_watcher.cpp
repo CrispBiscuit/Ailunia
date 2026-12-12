@@ -26,18 +26,26 @@ namespace scripting {
     m_active = false;
   }
 
-  void PluginScriptWatcher::setModulePaths(std::span<const std::filesystem::path> paths) {
+  void PluginScriptWatcher::setModulePaths(std::span<const std::filesystem::path> paths, bool incomplete) {
+    if (incomplete) {
+      // Only the latest partial set is needed. Re-arm even on identical paths
+      // so a quick repair isn't debounced against the write that broke the load.
+      m_incomplete = true;
+      rebuild(paths);
+      return;
+    }
     std::vector<std::filesystem::path> next(paths.begin(), paths.end());
     std::ranges::sort(next);
     next.erase(std::ranges::unique(next).begin(), next.end());
-    if (next == m_modulePaths) {
+    if (!m_incomplete && next == m_modulePaths) {
       return;
     }
+    m_incomplete = false;
     m_modulePaths = std::move(next);
     rebuild();
   }
 
-  void PluginScriptWatcher::rebuild() {
+  void PluginScriptWatcher::rebuild(std::span<const std::filesystem::path> partial) {
     if (!m_active || m_watcher == nullptr || m_entryPath.empty() || !m_callback) {
       return;
     }
@@ -55,6 +63,11 @@ namespace scripting {
     addWatch(m_entryPath);
     for (const auto& path : m_modulePaths) {
       if (path != m_entryPath) {
+        addWatch(path);
+      }
+    }
+    for (const auto& path : partial) {
+      if (path != m_entryPath && !std::ranges::binary_search(m_modulePaths, path)) {
         addWatch(path);
       }
     }
