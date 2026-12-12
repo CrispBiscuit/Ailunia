@@ -267,8 +267,10 @@ namespace {
 
 #ifdef NOCTALIA_USE_JEMALLOC
 // jemalloc reads this before its first allocation; the background thread runs
-// decay even while the shell is idle.
-const char* malloc_conf = "background_thread:true,narenas:2,dirty_decay_ms:1000,muzzy_decay_ms:5000,lg_tcache_max:12";
+// decay even while the shell is idle. Avoid promoting sparse heap ranges
+// to huge pages again after the wallpaper decoder releases its buffers.
+const char* malloc_conf =
+    "background_thread:true,narenas:2,dirty_decay_ms:1000,muzzy_decay_ms:5000,lg_tcache_max:12,thp:never";
 #endif
 
 int main(int argc, char* argv[]) {

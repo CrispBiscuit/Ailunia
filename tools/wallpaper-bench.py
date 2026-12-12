@@ -36,9 +36,9 @@ def samples(proc, log, phase):
         lines = (proc / "smaps_rollup").read_text().splitlines()[1:]
         values = {line.split(":")[0]: int(line.split()[1]) for line in lines}
         rows.append([values[key] for key in fields])
-        log.writerow([phase, i, *rows[-1]])
+        log.writerow([phase, i, *rows[-1], values.get("AnonHugePages")])
         time.sleep(0.2)
-    print(phase, "MiB", [round(median(column) / 1024, 2) for column in zip(*rows)], flush=True)
+    print(phase, "MiB", dict(zip(fields, (round(median(c) / 1024, 2) for c in zip(*rows)))), flush=True)
 
 
 def wallpapers(directory):
@@ -137,6 +137,6 @@ if __name__ == "__main__":
     with (out / "samples.csv").open("w", newline="") as data, (out / "timing.csv").open("w", newline="") as timing:
         log = csv.writer(data, lineterminator="\n")
         timings = csv.writer(timing, lineterminator="\n")
-        log.writerow(["phase", "sample", "pss", "rss", "anon", "file", "shmem", "swap"])
+        log.writerow(["phase", "sample", "pss", "rss", "anon", "file", "shmem", "swap", "anon_huge"])
         timings.writerow(["event", "first_ms", "threshold_ms"])
         exercise(binary, proc, Path(original), run, out, log, timings)
