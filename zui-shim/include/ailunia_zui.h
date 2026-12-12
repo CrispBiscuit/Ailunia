@@ -60,6 +60,7 @@ extern "C" {
 #define AILUNIA_ZUI_FIT_FILL 0u
 #define AILUNIA_ZUI_FIT_COVER 1u
 #define AILUNIA_ZUI_FIT_CONTAIN 2u
+#define AILUNIA_ZUI_FIT_REPEAT 3u
 
 typedef struct ailunia_zui ailunia_zui;
 
@@ -144,7 +145,9 @@ typedef struct ailunia_zui_command {
     float transform[6]; /* PUSH: [a b c d e f] column-major 2x3 */
     float scrim_position[4]; /* PICTURE: use with HAS_SCRIM. May coexist with tone. */
   };
-  ailunia_zui_rect clip; /* PUSH: clip rectangle when FLAG_HAS_CLIP */
+  /* PUSH: clip rectangle. Repeating PICTURE/ERASE: one tile's logical
+   * width and height. The first tile starts at rect's top-left corner. */
+  ailunia_zui_rect clip;
   float clip_radius;
   uint32_t flags;
   uint32_t fill_kind; /* BOX: SOLID or LINEAR */
@@ -156,7 +159,7 @@ typedef struct ailunia_zui_command {
     float tone[2]; /* PICTURE with HAS_TONE: saturation, brightness */
   };
   ailunia_zui_color stop_color[4];
-  uint32_t fit; /* PICTURE: FILL/COVER/CONTAIN */
+  uint32_t fit; /* PICTURE/ERASE: FILL/COVER/CONTAIN/REPEAT */
   char key[40]; /* PICTURE: NUL-terminated zui picture key */
   uint32_t glyph_page; /* GLYPHS: zui glyph page id */
   uint32_t quad_offset; /* GLYPHS: first quad in the submit quad array */
@@ -195,9 +198,17 @@ int32_t ailunia_zui_picture(
 int32_t ailunia_zui_picture_exact(
     ailunia_zui* self, const char* key, uint32_t width, uint32_t height, const uint8_t* pixels);
 
+/* Exact, wrapping RGBA8 texture for FIT_REPEAT only. Use a distinct key.
+ * Returns an error if an independent atlas slot cannot be allocated. */
+int32_t ailunia_zui_picture_repeat(
+    ailunia_zui* self, const char* key, uint32_t width, uint32_t height, const uint8_t* pixels);
+
 void ailunia_zui_picture_drop(ailunia_zui* self, const char* key);
 
-/* 1 if the picture is present in the canvas atlas, 0 if it is missing. */
+/* 1 if the picture is present in the canvas atlas, 0 if it is missing.
+ * A hit or successful upload reserves an independent exact/repeat image for
+ * this handle until its next scene is built. Explicit drop invalidates the
+ * key on the shared atlas, including outstanding reservations. */
 int32_t ailunia_zui_picture_present(ailunia_zui* self, const char* key);
 
 /* Evicts unused picture chunks until the atlas is under `limit_bytes`. */

@@ -69,6 +69,7 @@ pub const Item = union(enum) {
         key: []const u8,
         rect: Rect,
         fit: Fit = .fill,
+        tile_count: ?[2]f32 = null,
         radii: [4]f32 = @splat(0),
         alpha: f32 = 1,
         flip_y: bool = false,

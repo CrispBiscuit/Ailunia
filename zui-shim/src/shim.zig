@@ -129,6 +129,7 @@ const alpha_page: u32 = 1 << 30;
 
 const fill_solid: u32 = 0;
 const fill_linear: u32 = 1;
+const fit_repeat: u32 = 3;
 
 comptime {
     std.debug.assert(@sizeOf(CSize) == 12);
@@ -180,6 +181,8 @@ fn releaseAtlas(display: *anyopaque) void {
     const entry = map.getPtr(display) orelse return;
     if (entry.refs > 1) {
         entry.refs -= 1;
+        trimExactPictures(entry.atlas);
+        entry.atlas.collect();
         return;
     }
     const atlas = entry.atlas;
@@ -200,6 +203,18 @@ const Handle = struct {
     last_frame: ?u64 = null,
     size: zui.Size,
     background: Background = .{},
+    pending_exact: u64 = 0,
+
+    fn preparePicture(self: *Handle, key: []const u8) bool {
+        const bit = exactSlot(self.atlas, key) orelse return false;
+        self.pending_exact |= bit;
+        return true;
+    }
+
+    fn finishScene(self: *Handle, scene: *zui.Scene) void {
+        scene.end();
+        if (!scene.failed) self.pending_exact = 0;
+    }
 
     fn ensureCanvas(self: *Handle) zui.Error!*zui.Canvas {
         if (self.canvas) |canvas| return canvas;
@@ -427,11 +442,24 @@ fn addShadow(scene: *zui.Scene, command: *const CCommand) void {
     } });
 }
 
-fn addPicture(scene: *zui.Scene, command: *const CCommand, erase: bool) void {
+fn tileCount(command: *const CCommand) ?[2]f32 {
+    const tile = [2]f32{ command.clip.width, command.clip.height };
+    const size = [2]f32{ command.rect.width, command.rect.height };
+    var counts: [2]f32 = undefined;
+    for (tile, size, &counts) |side, extent, *n| {
+        if (!(side > 0) or !std.math.isFinite(side)) return null;
+        n.* = extent / side;
+        if (!(n.* > 0) or !std.math.isFinite(n.*)) return null;
+    }
+    return counts;
+}
+
+fn addPicture(scene: *zui.Scene, command: *const CCommand, tiles: ?[2]f32) void {
     const key = std.mem.sliceTo(&command.key, 0);
     if (key.len == 0) {
         return;
     }
+    const erase = command.kind == command_erase;
     const fit: zui.Fit = switch (command.fit) {
         1 => .cover,
         2 => .contain,
@@ -445,6 +473,7 @@ fn addPicture(scene: *zui.Scene, command: *const CCommand, erase: bool) void {
         .key = key,
         .rect = toRect(command.rect),
         .fit = fit,
+        .tile_count = tiles,
         .radii = toRadii(command.radii),
         .alpha = std.math.clamp(command.opacity, 0.0, 1.0),
         .flip_y = command.flags & flag_flip_y != 0,
@@ -630,10 +659,20 @@ pub export fn ailunia_zui_submit(
                 command_pop => scene.pop(),
                 command_picture, command_erase => {
                     const key = std.mem.sliceTo(&command.key, 0);
+                    var tiles: ?[2]f32 = null;
+                    if (command.fit == fit_repeat) {
+                        const t = &handle.atlas.textures;
+                        const p = t.pictures.get(key);
+                        tiles = tileCount(command);
+                        if (tiles == null or p == null or !t.repeats(p.?.texture)) {
+                            supported = false;
+                            continue;
+                        }
+                    }
                     if (key.len > 0) {
                         _ = canvas.pictureUse(key);
                     }
-                    addPicture(scene, command, command.kind == command_erase);
+                    addPicture(scene, command, tiles);
                 },
                 command_glyphs => addGlyphs(scene, command, quad_slice),
                 else => supported = false,
@@ -641,7 +680,7 @@ pub export fn ailunia_zui_submit(
         }
     }
 
-    scene.end();
+    handle.finishScene(scene);
     if (handle.background.needsDamage(background)) {
         const scale = if (handle.size.scale > 0.0) handle.size.scale else 1.0;
         canvas.damage(.{
@@ -679,7 +718,7 @@ pub export fn ailunia_zui_picture(
     height: u32,
     pixels: ?[*]const u8,
 ) callconv(.c) c_int {
-    return uploadPicture(self, key, width, height, pixels, false);
+    return uploadPicture(self, key, width, height, pixels, .bucket);
 }
 
 pub export fn ailunia_zui_picture_exact(
@@ -689,8 +728,20 @@ pub export fn ailunia_zui_picture_exact(
     height: u32,
     pixels: ?[*]const u8,
 ) callconv(.c) c_int {
-    return uploadPicture(self, key, width, height, pixels, true);
+    return uploadPicture(self, key, width, height, pixels, .exact);
 }
+
+pub export fn ailunia_zui_picture_repeat(
+    self: ?*Handle,
+    key: ?[*:0]const u8,
+    width: u32,
+    height: u32,
+    pixels: ?[*]const u8,
+) callconv(.c) c_int {
+    return uploadPicture(self, key, width, height, pixels, .repeat);
+}
+
+const PictureMode = enum { bucket, exact, repeat };
 
 fn uploadPicture(
     self: ?*Handle,
@@ -698,7 +749,7 @@ fn uploadPicture(
     width: u32,
     height: u32,
     pixels: ?[*]const u8,
-    exact: bool,
+    mode: PictureMode,
 ) c_int {
     const handle = self orelse return Status.invalid_argument;
     const key_ptr = key orelse return Status.invalid_argument;
@@ -717,9 +768,21 @@ fn uploadPicture(
         .bytes = data[0..bytes],
     };
     const name = std.mem.span(key_ptr);
-    if (exact) {
+    const previous = exactSlot(handle.atlas, name) orelse 0;
+    defer if (previous != 0) {
+        const next = exactSlot(handle.atlas, name) orelse 0;
+        if (previous != next) remapPending(handle.atlas, previous, next);
+    };
+    if (mode == .repeat) {
+        if (name.len == 0 or name.len >= @sizeOf(@FieldType(CCommand, "key"))) {
+            return Status.invalid_argument;
+        }
+        handle.atlas.pictureRepeat(name, image) catch |err| return statusFromError(err);
+        return if (handle.preparePicture(name)) Status.ok else Status.unavailable;
+    }
+    if (mode == .exact) {
         handle.atlas.pictureFullRes(name, image, .{}) catch |err| return statusFromError(err);
-        if (handle.atlas.pictureSize(name) != null) return Status.ok;
+        if (handle.preparePicture(name)) return Status.ok;
         // No free array slot. A regular picture can still share a bucket.
     }
     handle.atlas.picture(name, image) catch |err| return statusFromError(err);
@@ -757,13 +820,16 @@ pub export fn ailunia_zui_glyph_update(
 pub export fn ailunia_zui_picture_drop(self: ?*Handle, key: ?[*:0]const u8) callconv(.c) void {
     const handle = self orelse return;
     const key_ptr = key orelse return;
-    handle.atlas.dropPicture(std.mem.span(key_ptr));
+    const name = std.mem.span(key_ptr);
+    const bit = exactSlot(handle.atlas, name) orelse return;
+    if (bit != 0) remapPending(handle.atlas, bit, 0);
+    handle.atlas.dropPicture(name);
 }
 
 pub export fn ailunia_zui_picture_present(self: ?*Handle, key: ?[*:0]const u8) callconv(.c) c_int {
     const handle = self orelse return Status.invalid_argument;
     const key_ptr = key orelse return Status.invalid_argument;
-    return if (handle.atlas.pictureSize(std.mem.span(key_ptr)) != null) 1 else 0;
+    return @intFromBool(handle.preparePicture(std.mem.span(key_ptr)));
 }
 
 pub export fn ailunia_zui_picture_trim(self: ?*Handle, limit_bytes: u64) callconv(.c) void {
@@ -785,19 +851,57 @@ fn idleForTrim(last_frame: ?u64, now: u64) bool {
     return now -| last >= 2 * std.time.ns_per_s;
 }
 
+// Missing key = null. Ordinary buckets use zero and need no reservation.
+fn exactSlot(atlas: *const zui.Atlas, key: []const u8) ?u64 {
+    const t = &atlas.textures;
+    comptime std.debug.assert(@typeInfo(@FieldType(zui.Atlas, "arrays")).array.len == 64);
+    const p = t.pictures.getPtr(key) orelse return null;
+    const slot = t.surfaces[p.texture];
+    if (slot.width == 0 or slot.streaming or slot.external) return 0;
+    return @as(u64, 1) << @intCast(p.texture);
+}
+
+// Replacement can move the same key to an earlier free slot. Explicit
+// deletion must not leave a reservation protecting an unrelated future key.
+fn remapPending(atlas: *zui.Atlas, old: u64, new: u64) void {
+    var it = canvases.first;
+    while (it) |node| : (it = node.next) {
+        const h: *Handle = @fieldParentPtr("node", node);
+        if (h.atlas == atlas and h.pending_exact & old != 0) {
+            h.pending_exact = (h.pending_exact & ~old) | new;
+        }
+    }
+}
+
 // zui's pictureTrim only visits buckets. Exact-size wallpaper images
 // occupy one slot each. As in Textures.trim, keep every image used in
 // the latest build of a seated scene (including on a different output).
 fn trimExactPictures(atlas: *zui.Atlas) void {
     const t = &atlas.textures;
+    const any = for (t.surfaces) |slot| {
+        if (slot.width != 0 and !slot.streaming and !slot.external) break true;
+    } else false;
+    if (!any) return;
+    var pending: u64 = 0;
+    var node = canvases.first;
+    while (node) |n| : (node = n.next) {
+        const h: *Handle = @fieldParentPtr("node", n);
+        if (h.atlas == atlas) pending |= h.pending_exact;
+    }
     var unused: [atlas.arrays.len][]const u8 = undefined;
     var n: usize = 0;
     var it = t.pictures.iterator();
-    while (it.next()) |entry| {
+    pictures: while (it.next()) |entry| {
         const p = entry.value_ptr;
         const slot = t.surfaces[p.texture];
         if (slot.width == 0 or slot.streaming or slot.external) continue;
-        if (pictureInUse(&p.seen, &t.builds)) continue;
+        if (pending & (@as(u64, 1) << @intCast(p.texture)) != 0) continue;
+        const scenes = @divExact(t.builds.len, atlas.seated.len);
+        for (atlas.seated, 0..) |target, seat| {
+            if (target == null) continue;
+            const i = seat * scenes;
+            if (pictureInUse(p.seen[i..][0..scenes], t.builds[i..][0..scenes])) continue :pictures;
+        }
         unused[n] = entry.key_ptr.*;
         n += 1;
     }
@@ -902,6 +1006,54 @@ test "an exact picture stays until its final output has advanced" {
     try std.testing.expect(!pictureInUse(&.{0}, &.{0}));
 }
 
+test "retiring an output preserves prepared keys, even before a dormant canvas reopens" {
+    var atlas: zui.Atlas = undefined;
+    var device: @TypeOf(atlas.device.*) = undefined;
+    device.max_image_dim = 8192;
+    const alloc = std.testing.allocator;
+    atlas = .{ .gpa = alloc, .device = &device, .textures = try @FieldType(zui.Atlas, "textures").init(alloc) };
+    const t = &atlas.textures;
+    defer t.deinit();
+    var a: Handle = .{ .atlas = &atlas, .surface = undefined, .size = undefined };
+    canvases.append(&a.node);
+    defer canvases.remove(&a.node);
+    const pixel: zui.Pixels = .{ .width = 1, .height = 1, .format = .rgba8, .bytes = "rgba" };
+    {
+        var b: Handle = .{ .atlas = &atlas, .surface = undefined, .size = undefined };
+        canvases.append(&b.node);
+        defer canvases.remove(&b.node);
+        try std.testing.expectEqual(Status.ok, ailunia_zui_picture_exact(&a, "first", 1, 1, "rgba"));
+        try std.testing.expectEqual(Status.ok, ailunia_zui_picture_exact(&b, "next", 1, 1, "rgba"));
+        try std.testing.expectEqual(1, ailunia_zui_picture_present(&a, "next"));
+        try std.testing.expectEqual(3, a.pending_exact);
+        ailunia_zui_picture_drop(&b, "first");
+        try std.testing.expectEqual(2, a.pending_exact);
+        try std.testing.expectEqual(Status.ok, ailunia_zui_picture_exact(&b, "next", 1, 1, "rgba"));
+        try std.testing.expectEqual(1, a.pending_exact);
+        try t.storeFullRes("tile", pixel, .{ .repeat = true }, 8192);
+        try std.testing.expectEqual(1, ailunia_zui_picture_present(&a, "tile"));
+        try std.testing.expectEqual(Status.ok, ailunia_zui_picture_exact(&b, "orphan", 1, 1, "rgba"));
+        // A different output may drain these uploads before a has begun a scene.
+        while (t.uploads.items.len != 0) t.sent(t.uploads.orderedRemove(0));
+    }
+    trimExactPictures(&atlas);
+    try std.testing.expect(atlas.pictureSize("orphan") == null);
+    try std.testing.expect(atlas.pictureSize("next") != null and atlas.pictureSize("tile") != null);
+    var target: @TypeOf(atlas.seated[0].?.*) = undefined;
+    const seat = atlas.seat(&target).?;
+    var scene = zui.Scene.init(alloc, t, 0);
+    defer scene.deinit();
+    scene.begin();
+    scene.item(1, .{ .picture = .{ .key = "tile", .rect = .{ .w = 9, .h = 8 }, .tile_count = .{ 9, 8 } } });
+    a.finishScene(&scene);
+    try std.testing.expect(!scene.failed and a.pending_exact == 0);
+    trimExactPictures(&atlas);
+    try std.testing.expect(atlas.pictureSize("next") == null and atlas.pictureSize("tile") != null);
+    atlas.unseat(seat, &target);
+    trimExactPictures(&atlas);
+    try std.testing.expect(atlas.pictureSize("tile") == null);
+}
+
 test "only canvases idle for two seconds can release resources" {
     const delay = 2 * std.time.ns_per_s;
     try std.testing.expect(!idleForTrim(null, delay));
@@ -915,6 +1067,21 @@ test "C ABI sizes match the public header" {
     try std.testing.expectEqual(@as(usize, 32), @sizeOf(CQuad));
     try std.testing.expectEqual(@as(usize, 12), @sizeOf(CFrame));
     try std.testing.expectEqual(@as(usize, 12), @sizeOf(CSize));
+}
+
+test "repeat uses the logical period and rejects invalid tiles" {
+    var command = std.mem.zeroes(CCommand);
+    command.rect = .{ .x = -41, .y = 9, .width = 800, .height = 480 };
+    command.clip.width = 400;
+    command.clip.height = 240;
+    try std.testing.expectEqual([2]f32{ 2, 2 }, tileCount(&command).?);
+    command.clip.width = 320;
+    try std.testing.expectEqual([2]f32{ 2.5, 2 }, tileCount(&command).?);
+    for ([_]f32{ 0, -1, std.math.inf(f32), std.math.nan(f32) }) |v| {
+        command.clip.height = v;
+        try std.testing.expect(tileCount(&command) == null);
+    }
+    try std.testing.expectEqual(Status.invalid_argument, ailunia_zui_picture_repeat(null, "tile", 1, 1, "rgba"));
 }
 
 test "rect and radii conversion keeps order" {
