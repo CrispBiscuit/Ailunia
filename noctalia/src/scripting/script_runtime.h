@@ -92,8 +92,8 @@ namespace scripting {
     // before consuming a capture_keys chord, so declaring one without a handler does not
     // silently swallow the key.
     bool hasOnKey() const;
-    // True once the script has loaded without a global update(), so a periodic tick would be a
-    // no-op. False before the first load completes.
+    // True only while idle with no global update(). A pending callback can
+    // install one before the next tick, including after a failed worker start.
     bool loadedWithoutUpdate() const;
     bool unhealthy() const;
 

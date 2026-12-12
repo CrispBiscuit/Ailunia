@@ -124,9 +124,23 @@ int main() {
   }
   TEST_CHECK(!scripts.workerCount() && state.get("test/demand", "ping") == "true");
 
-  // Stop before the deferred retry runs. No worker can run onExit.
-  DemandQueueTestAccess::failStarts(scripts, true);
+  // An event-driven service accepts a timer tick without restarting the pool.
+  for (auto& fn : DeferredCall::takePending()) fn();
+  TEST_CHECK(runtime.loadedWithoutUpdate());
   TEST_CHECK(runtime.enqueueUpdate({}));
+  TEST_CHECK(!scripts.workerCount() && DeferredCall::takePending().empty());
+
+  // If a real callback and its retry fail to start a worker, even a no-op
+  // tick must give the pending callback another chance to run.
+  DemandQueueTestAccess::failStarts(scripts, true);
+  TEST_CHECK(runtime.enqueueCall("ping", {}));
+  for (auto& fn : DeferredCall::takePending()) fn();
+  TEST_CHECK(!runtime.loadedWithoutUpdate() && DeferredCall::takePending().empty());
+  TEST_CHECK(runtime.enqueueUpdate({}));
+  auto retry = DeferredCall::takePending();
+  TEST_CHECK(retry.size() == 1);
+
+  // Stop before the deferred retry runs. No worker can run onExit.
   std::thread stop([&] {
     runtime.stop();
     done.release();
@@ -134,6 +148,7 @@ int main() {
   TEST_CHECK(done.try_acquire_for(2s));
   stop.join();
   DemandQueueTestAccess::failStarts(scripts, false);
+  for (auto& fn : retry) fn();
   for (auto& fn : DeferredCall::takePending()) fn();
   TEST_CHECK(!state.get("test/demand", "exit") && LuauHost::memorySnapshot().empty());
   TEST_CHECK(!scripts.workerCount() && !runtime.enqueueUpdate({}));

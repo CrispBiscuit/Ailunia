@@ -19,6 +19,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <semaphore>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -236,6 +237,122 @@ int main() {
     runtime.stop();
     store.set("test/reload-watch", "input", R"("stopped")");
     TEST_CHECK(!store.get("test/reload-watch", "saw-stopped"));
+  }
+
+  {
+    // Pause the sole drain inside a state notification. It cannot consume
+    // any of the 64 ordinary calls until the main thread releases it.
+    auto& store = scripting::PluginStateStore::instance();
+    constexpr std::uint64_t watcherToken = 0;
+    std::binary_semaphore entered(0), resume(0);
+    scripting::ScriptApiContext queueApi;
+    queueApi.setConfigSnapshot(std::make_shared<const toml::table>(toml::parse("[shell]\noffline_mode = true")));
+    scripting::ScriptRuntime runtime("test/full-queue:service", {}, queueApi, {});
+    store.watch("test/full-queue", "gate", watcherToken, [&](const std::string&) {
+      entered.release();
+      resume.acquire();
+    });
+    runtime.start(
+        "=old",
+        "noctalia.setUpdateInterval(60000)\n"
+        "local calls, ticks = 0, 0\n"
+        "function hold() noctalia.state.set('gate', calls) end\n"
+        "function count()\n"
+        "  calls += 1\n"
+        "  if calls == 64 then noctalia.state.set('room', true) end\n"
+        "end\n"
+        "function update() ticks += 1 end\n"
+        "function fence() noctalia.state.set('ticks', ticks) end\n"
+        "function onExit(signal, reason)\n"
+        "  noctalia.state.set('exit', string.format('%d:%s:%d', signal, reason, calls))\n"
+        "end\n",
+        {}
+    );
+    const auto withFullQueue = [&](auto attempt) {
+      TEST_CHECK(runtime.enqueueCall("hold", {}));
+      const bool held = entered.try_acquire_for(std::chrono::seconds(2));
+      int accepted = 0;
+      for (int i = 0; i < 64; ++i) {
+        if (runtime.enqueueCall("count", {})) ++accepted;
+      }
+      const bool overflow = runtime.enqueueCall("count", {});
+      const bool result = attempt();
+      resume.release();
+      TEST_CHECK(held && accepted == 64 && !overflow);
+      return result;
+    };
+
+    // A rejected update consumes no interval. The load and the immediate
+    // retry must both run before the fence, even with a minute-long interval.
+    TEST_CHECK(!withFullQueue([&] { return runtime.enqueueUpdate({}); }));
+    TEST_CHECK(waitForState("test/full-queue", "room"));
+    TEST_CHECK(runtime.enqueueUpdate({}));
+    TEST_CHECK(runtime.enqueueCall("fence", {}));
+    TEST_CHECK(waitForState("test/full-queue", "ticks"));
+    TEST_CHECK(store.get("test/full-queue", "ticks") == "2");
+
+    // A replacement drops the second batch before onExit. The new host
+    // must accept a call immediately, and own subsequent getSetting reloads.
+    const bool queuedAfterReload = withFullQueue([&] {
+      runtime.reload(
+          "=new",
+          "noctalia.state.set('mode', noctalia.getSetting('shell.offline_mode'))\n"
+          "function confirm() noctalia.state.set('confirmed', noctalia.state.get('exit')) end\n",
+          {}
+      );
+      return runtime.enqueueCall("confirm", {});
+    });
+    store.removeWatchers(watcherToken);
+    TEST_CHECK(queuedAfterReload);
+    TEST_CHECK(waitForState("test/full-queue", "confirmed"));
+    TEST_CHECK(store.get("test/full-queue", "confirmed") == R"("0:reload:64")");
+    TEST_CHECK(store.get("test/full-queue", "mode") == "true");
+    queueApi.setConfigSnapshot(std::make_shared<const toml::table>(toml::parse("[shell]\noffline_mode = false")));
+    TEST_CHECK(drainUntil([&] { return store.get("test/full-queue", "mode") == "false"; }));
+  }
+
+  {
+    // A tick that needed no worker still counts against the interval if a
+    // subsequent callback installs update(). Fence the check with a Lua call.
+    auto& store = scripting::PluginStateStore::instance();
+    scripting::ScriptRuntime runtime("test/dynamic-update:service", {}, api, {});
+    runtime.start(
+        "=initially-idle",
+        "noctalia.setUpdateInterval(60000)\n"
+        "function onConfigChanged()\n"
+        "  update = function() noctalia.state.set('early', true) end\n"
+        "end\n"
+        "function check() noctalia.state.set('installed', type(update) == 'function') end\n",
+        {}
+    );
+    TEST_CHECK(drainUntil([&] { return runtime.loadedWithoutUpdate(); }));
+    TEST_CHECK(runtime.enqueueUpdate({}));
+    TEST_CHECK(runtime.enqueueSettingsChanged({}));
+    TEST_CHECK(runtime.enqueueUpdate({}));
+    TEST_CHECK(runtime.enqueueCall("check", {}));
+    TEST_CHECK(waitForState("test/dynamic-update", "installed"));
+    TEST_CHECK(store.get("test/dynamic-update", "installed") == "true");
+    TEST_CHECK(!store.get("test/dynamic-update", "early"));
+
+    // Reload clears the old interval. Queue a tick from inside a callback
+    // just before it installs update(). The new function removes itself.
+    constexpr std::uint64_t watcherToken = 0;
+    store.watch("test/dynamic-update", "installing", watcherToken, [&runtime](const std::string&) {
+      TEST_CHECK(!runtime.loadedWithoutUpdate());
+      TEST_CHECK(runtime.enqueueUpdate({}));
+    });
+    runtime.reload(
+        "=dynamic",
+        "function install()\n"
+        "  noctalia.state.set('installing', true)\n"
+        "  update = function() update = nil; noctalia.state.set('ticked', true) end\n"
+        "end\n",
+        {}
+    );
+    TEST_CHECK(drainUntil([&] { return runtime.loadedWithoutUpdate(); }));
+    TEST_CHECK(runtime.enqueueCall("install", {}));
+    TEST_CHECK(drainUntil([&] { return store.get("test/dynamic-update", "ticked") && runtime.loadedWithoutUpdate(); }));
+    store.removeWatchers(watcherToken);
   }
 
   {

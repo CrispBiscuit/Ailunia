@@ -328,14 +328,13 @@ namespace scripting {
     bool hasOnScrollKnown = false;
     bool hasOnKey = false;
     bool hasOnKeyKnown = false;
-    bool hasUpdate = false;
-    bool hasUpdateKnown = false;
+    bool idleWithoutUpdate = false;
     bool unhealthy = false;
     int consecutiveTimeouts = 0;
     // Shell config paths the current load read via noctalia.getSetting. Written on the
     // worker thread, read on the main thread when the config snapshot changes.
     std::unordered_set<std::string> settingDependencies;
-    // Last loaded source, so a getSetting dependency change can reload the script in place.
+    // Most recently accepted source for a getSetting dependency reload.
     std::string lastChunkName;
     std::string lastSource;
     std::uint64_t configListenerId = 0;
@@ -507,15 +506,19 @@ namespace scripting {
       stopCv.wait(lock, [this] { return stopped; });
     }
 
+    // Under mutex. A running or pending callback may install update(). A pending
+    // drain whose worker failed to start also needs the next tick to retry it.
+    bool canSkipUpdateLocked() const { return idleWithoutUpdate && !scheduled && queue.empty(); }
+
     bool enqueue(ScriptEvent&& event) {
       std::unique_lock lock(mutex);
       const bool accepted = [&] {
         if (stopped || stopping) {
           return false;
         }
+        const bool replacesHost = event.kind == ScriptEventKind::Load || event.kind == ScriptEventKind::Reload;
         if (unhealthy
-            && event.kind != ScriptEventKind::Reload
-            && event.kind != ScriptEventKind::Load
+            && !replacesHost
             && event.kind != ScriptEventKind::SoundLoadResult
             && event.kind != ScriptEventKind::Stop) {
           return false;
@@ -539,6 +542,7 @@ namespace scripting {
           }
         }
 
+        const bool full = queue.size() >= kMaxQueuedEvents;
         if (event.kind == ScriptEventKind::Update) {
           const auto now = std::chrono::steady_clock::now();
           if (updateQueued || updateRunning) {
@@ -549,15 +553,19 @@ namespace scripting {
                   < std::max(updateInterval - std::chrono::milliseconds(5), std::chrono::milliseconds(1))) {
             return true;
           }
-          updateQueued = true;
+          if (full) {
+            return false; // A rejected tick must not throttle the next attempt.
+          }
           lastUpdateAccepted = now;
+          // Accept the tick on the usual cadence even when it needs no worker.
+          if (canSkipUpdateLocked()) {
+            return true;
+          }
+          updateQueued = true;
         }
 
-        if (queue.size() >= kMaxQueuedEvents && event.kind != ScriptEventKind::SoundLoadResult) {
-          if (event.kind == ScriptEventKind::Update) {
-            updateQueued = false;
-            return false;
-          }
+        // A reload replaces the entire mailbox, even when the old one is full.
+        if (full && !replacesHost && event.kind != ScriptEventKind::SoundLoadResult) {
           if (event.droppable) {
             return false;
           }
@@ -574,12 +582,15 @@ namespace scripting {
           }
         }
 
-        if (event.kind == ScriptEventKind::Load || event.kind == ScriptEventKind::Reload) {
+        if (replacesHost) {
+          lastChunkName = event.chunkName;
+          lastSource = event.source;
           ++generation;
           event.generation = generation;
           queue.clear();
           updateQueued = false;
           updateRunning = false;
+          idleWithoutUpdate = false;
           updateInterval = kDefaultUpdateInterval;
           lastUpdateAccepted = {};
           replayState = {};
@@ -767,10 +778,21 @@ namespace scripting {
     }
 
     void drain() {
+      bool ranScript = false;
       for (;;) {
         ScriptEvent event;
         {
-          std::scoped_lock lock(mutex);
+          std::unique_lock lock(mutex);
+          // Any callback can add or remove update(). Probe once as the batch
+          // drains, on the sole VM worker, without holding the mailbox lock.
+          if (queue.empty() && ranScript && host) {
+            lock.unlock();
+            const bool absent = !host->hasGlobal("update");
+            lock.lock();
+            if (queue.empty()) {
+              idleWithoutUpdate = absent;
+            }
+          }
           if (queue.empty() || stopped) {
             scheduled = false;
             return;
@@ -799,6 +821,7 @@ namespace scripting {
         }
 
         if (result.has_value()) {
+          ranScript = true;
           const bool loaded = result->ok
               && (event.kind == ScriptEventKind::Load || event.kind == ScriptEventKind::Reload);
           postResult(std::move(*result));
@@ -1115,7 +1138,6 @@ namespace scripting {
       const bool onConfigChangedPresent = host != nullptr && host->hasGlobal("onConfigChanged");
       const bool onScrollPresent = host != nullptr && host->hasGlobal("onScroll");
       const bool onKeyPresent = host != nullptr && host->hasGlobal("onKey");
-      const bool updatePresent = host != nullptr && host->hasGlobal("update");
       {
         std::scoped_lock lock(mutex);
         hasOnIpc = result.hasOnIpc;
@@ -1128,8 +1150,6 @@ namespace scripting {
         hasOnScrollKnown = true;
         hasOnKey = onKeyPresent;
         hasOnKeyKnown = true;
-        hasUpdate = updatePresent;
-        hasUpdateKnown = true;
       }
       return result;
     }
@@ -1440,11 +1460,6 @@ namespace scripting {
     if (m_state == nullptr) {
       return;
     }
-    {
-      std::scoped_lock lock(m_state->mutex);
-      m_state->lastChunkName = chunkName;
-      m_state->lastSource = source;
-    }
     ScriptEvent event;
     event.kind = ScriptEventKind::Reload;
     event.chunkName = std::move(chunkName);
@@ -1558,7 +1573,7 @@ namespace scripting {
       return false;
     }
     std::scoped_lock lock(m_state->mutex);
-    return m_state->hasUpdateKnown && !m_state->hasUpdate;
+    return m_state->canSkipUpdateLocked();
   }
 
   bool ScriptRuntime::unhealthy() const {
