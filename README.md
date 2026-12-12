@@ -28,8 +28,10 @@ zui 版 Noctalia：用 **zui (Zig/Vulkan)** 替换 noctalia 的 **GLES + Cairo/P
 
 - 能拿到的：摆脱 Cairo/Pango 的整串光栅化、GLES 后端和每串一张纹理；
   换成共享字形 atlas + Vulkan 提交。实测这部分上限约 **15–20 MB**。
-- [早期测量](docs/04-measurements.md)的 24 个 Luau VM 合计 22.3 MB。后续在渲染层之外调整了脚本分配页和空闲线程。原机插件组合还有待复测。
+- [早期测量](docs/04-measurements.md)的 24 个 Luau VM 合计 22.3 MB。维护者在 Intel 原机上对照 master 和 `5f868302`，两版均加载 12 个插件、22 个 VM。各采 75 次，线程由 32 降到 15，PSS / RSS 由 83.56 / 104.00 降到 59.09 / 70.37 MiB。[原机长测与后续版本](docs/16-memory.md)单独记录。
 - [同机对照](docs/16-memory.md)使用 CachyOS 客体和软件 Vulkan。Ailunia 无插件、带时钟时，75 秒的主进程 PSS / RSS 中位数为 45.45 / 48.39 MiB。面板、插件和显卡驱动都会影响结果。
+
+本轮交付的 `4c33ba7` 修复了双屏圆角占满画布、控制中心标签错位、锁屏背景倒置、壁纸平铺和淡入时变暗等问题。构建时请同时更新 C++、zui-shim 和仓库内的 zui。使用官方录屏插件 1.6.1 时，当前固定图与双后端对照各通过 19/20，选区下侧的遮罩仍需外部插件修复。[历史 20 张图与当前对照的差别](docs/15-ux-audit.md)单列。
 
 ## 文档
 
@@ -47,6 +49,10 @@ zui 版 Noctalia：用 **zui (Zig/Vulkan)** 替换 noctalia 的 **GLES + Cairo/P
 | `docs/10-m1.md` | M1 进展：zui 后端接管真实表面（bar/设置向导） |
 | `docs/11-m2.md` | M2 第一版：离屏/缓存层、锁屏模糊、1.5x、三面 golden |
 | `docs/12-m3.md` | M3 起步：启动器/控制中心/设置/通知接通与逐面 golden |
+| [M4](docs/13-m4.md) · [M5](docs/14-m5.md) | 双后端对照与第三方插件 |
+| [桌面体验](docs/15-ux-audit.md) | 实际操作、画面对照及历史截图的适用范围 |
+| [内存与响应](docs/16-memory.md) | 原机、CachyOS 客体和公开插件的短测及长测 |
+| [运行时资源](docs/17-runtime.md) | 按用户操作划分常驻服务、首帧、图集和脚本的生命周期 |
 
 ## 状态
 

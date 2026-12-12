@@ -32,12 +32,23 @@ zig build smoke           # 构建 C 版矩形冒烟程序
   `PATH` 复用 quad 数组，每段按起点、两个控制点、终点存 8 个浮点数。
   每条路径最多 128 段。描边用 `edge` 与 `edge_width`，可选填充渐隐至
   `rect.y`，填充的独立标签存入 `reserved`。
-- 图片走 `ailunia_zui_picture()` 上传预乘 RGBA8，`PICTURE` 命令只带 key；
+- 图片走 `ailunia_zui_picture()` 上传预乘 RGBA8，`PICTURE` 通过 key 引用图片。
   `ailunia_zui_picture_present()` 用于图集淘汰后重传。
+  若设置 `AILUNIA_ZUI_FLAG_HAS_SCRIM`，渐变颜色和方向随命令传递，
+  四个色标位置 `scrim_position` 复用 `PUSH` 的 `transform` 存储，能与色调调整并用。
+  v3 的命令在 x86_64 仍占 280 字节。须同时构建 C++、shim 和仓库内附带的 zui 着色器。
 - `ailunia_zui_picture_exact()` 为放大的静态壁纸申请与上传图像匹配的单层纹理，
   避免线性采样跨到图集的未用区域。只有壁纸目标启用 `ailunia_zui_set_idle_release()`。
   渲染线程调用 `ailunia_zui_trim_idle()` 时跳过尚未完成的提交，保留共享图集和设备。
   下次提交重建画布并全量重绘。C++ 的源图副本可供图集淘汰后重新上传。
+- 平铺使用 `ailunia_zui_picture_repeat()` 和独立的 key。命令设
+  `fit = AILUNIA_ZUI_FIT_REPEAT`，`clip.width`、`clip.height` 存原图在逻辑坐标下的周期。
+  平铺纹理有独立槽和循环采样，不能与普通图集或 `picture_exact` 共用 key。
+  上传失败要在下一帧重试，不能显示其他槽的内容。
+- 成功上传或 `picture_present` 命中时，独立槽保留至当前句柄建立下一次场景。
+  销毁画布和回收时需避开其他画布的场景及未提交的预留。显式
+  `ailunia_zui_picture_drop()` 会让共享图集上的该 key 和已有预留一并失效。
+
 - 文本走 `ailunia_zui_glyph_page()` + `ailunia_zui_glyph_update()` 写入共享
   glyph page，`GLYPHS` 命令携带 `ailunia_zui_quad[]`（dest 逻辑坐标，source
   页内像素）；一帧的 quad 平铺数组通过 `ailunia_zui_submit()` 一次传入。
