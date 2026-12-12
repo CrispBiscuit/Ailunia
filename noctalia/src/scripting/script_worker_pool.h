@@ -14,9 +14,10 @@ namespace scripting {
     ScriptWorkerPool(const ScriptWorkerPool&) = delete;
     ScriptWorkerPool& operator=(const ScriptWorkerPool&) = delete;
 
-    void post(std::function<void()> task);
+    [[nodiscard]] bool post(std::function<void()> task);
 
   private:
+    friend class ::DemandQueueTestAccess;
     explicit ScriptWorkerPool(std::size_t workerCount = 4);
     DemandQueue m_queue;
   };

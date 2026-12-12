@@ -312,6 +312,7 @@ namespace scripting {
     ScriptResult replayState;
     bool replayStateReady = false;
     bool scheduled = false;
+    bool retryQueued = false;
     bool stopping = false;
     bool stopped = false;
     bool updateQueued = false;
@@ -424,6 +425,55 @@ namespace scripting {
       subscribers.erase(id);
     }
 
+    void finishStop() {
+      {
+        std::scoped_lock lock(mutex);
+        queue.clear();
+        stopped = true;
+        scheduled = false;
+      }
+      stopCv.notify_all();
+    }
+
+    // The caller reserved the sole drain under mutex. No other worker can
+    // touch this VM unless the pool actually accepts the task.
+    void postDrain(bool retry = true) {
+      if (ScriptWorkerPool::instance().post([self = shared_from_this()] { self->drain(); })) return;
+
+      {
+        std::scoped_lock lock(mutex);
+        if (!stopping) {
+          scheduled = false;
+          // Keep accepted events, including the initial load. Retry once
+          // next turn, then wait for another event instead of spinning.
+          if (retry && !retryQueued) {
+            retryQueued = true;
+            DeferredCall::callLater([weak = weak_from_this()] {
+              auto self = weak.lock();
+              if (!self) return;
+              {
+                std::scoped_lock guard(self->mutex);
+                self->retryQueued = false;
+                if (self->stopping || self->scheduled || self->queue.empty()) return;
+                self->scheduled = true;
+              }
+              self->postDrain(false);
+            });
+          } else if (!retry) {
+            kLog.warn("plugin {}: no script worker available, deferring until next event", runtimeName);
+          }
+          return;
+        }
+      }
+
+      // This includes a stop that raced the failed post. Never wait for a
+      // nonexistent worker or run the plugin's onExit on the calling thread.
+      kLog.warn("plugin {}: no script worker available, skipping onExit", runtimeName);
+      PluginStateStore::instance().removeWatchers(stateToken);
+      host.reset();
+      finishStop();
+    }
+
     void stop(int exitSignal, ScriptExitReason exitReason) {
       bool shouldSchedule = false;
       {
@@ -450,19 +500,15 @@ namespace scripting {
         }
       }
 
-      if (shouldSchedule) {
-        auto self = shared_from_this();
-        ScriptWorkerPool::instance().post([self] { self->drain(); });
-      }
+      if (shouldSchedule) postDrain();
 
       std::unique_lock lock(mutex);
       stopCv.wait(lock, [this] { return stopped; });
     }
 
     bool enqueue(ScriptEvent&& event) {
-      bool shouldSchedule = false;
-      {
-        std::scoped_lock lock(mutex);
+      std::unique_lock lock(mutex);
+      const bool accepted = [&] {
         if (stopped || stopping) {
           return false;
         }
@@ -545,17 +591,17 @@ namespace scripting {
         }
 
         queue.push_back(std::move(event));
-        if (!scheduled) {
-          scheduled = true;
-          shouldSchedule = true;
-        }
-      }
+        return true;
+      }();
 
-      if (shouldSchedule) {
-        auto self = shared_from_this();
-        ScriptWorkerPool::instance().post([self] { self->drain(); });
+      // A previous launch may have failed. A coalesced event or a full
+      // queue must still give the pending events a chance to run.
+      if (!scheduled && !queue.empty()) {
+        scheduled = true;
+        lock.unlock();
+        postDrain();
       }
-      return true;
+      return accepted;
     }
 
     void enqueueAsyncResult(std::uint64_t hostId, int callbackRef, process::RunResult result) {
@@ -736,13 +782,7 @@ namespace scripting {
 
         if (event.kind == ScriptEventKind::Stop) {
           teardownHost(event.exitSignal, event.snapshot, event.exitReason);
-          {
-            std::scoped_lock lock(mutex);
-            queue.clear();
-            stopped = true;
-            scheduled = false;
-          }
-          stopCv.notify_all();
+          finishStop();
           return;
         }
 

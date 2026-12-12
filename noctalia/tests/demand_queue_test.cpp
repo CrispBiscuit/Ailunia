@@ -1,12 +1,35 @@
+#include "core/deferred_call.h"
 #include "core/demand_queue.h"
+#include "scripting/luau_host.h"
+#include "scripting/plugin_state_store.h"
+#include "scripting/script_api_context.h"
+#include "scripting/script_runtime.h"
+#include "scripting/script_worker_pool.h"
 #include "tests/test_check.h"
 
 #include <atomic>
 #include <chrono>
 #include <semaphore>
+#include <system_error>
 #include <thread>
 
 using namespace std::chrono_literals;
+
+// Fail only this queue's worker creation, without changing process limits.
+class DemandQueueTestAccess {
+public:
+  static DemandQueue& scripts() { return scripting::ScriptWorkerPool::instance().m_queue; }
+
+  static void failStarts(DemandQueue& queue, bool fail) {
+    std::scoped_lock lock(queue.m_mutex);
+    queue.m_startWorker = fail ? &unavailable : &DemandQueue::startWorker;
+  }
+
+private:
+  static std::jthread unavailable(DemandQueue&, DemandQueue::Slot&) {
+    throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
+  }
+};
 
 int main() {
   DemandQueue queue("test-demand", 2, DemandQueue::Shutdown::Drain, 1, 25ms);
@@ -40,6 +63,22 @@ int main() {
   queue.stop();
   TEST_CHECK(queue.workerCount() == 0 && !queue.post([] {}));
 
+  // Failing to expand a busy pool must preserve the job and its thread affinity.
+  {
+    DemandQueue limited("test-limited", 2);
+    TEST_CHECK(limited.post(blocked));
+    TEST_CHECK(started.try_acquire_for(2s));
+    DemandQueueTestAccess::failStarts(limited, true);
+    const auto caller = std::this_thread::get_id();
+    TEST_CHECK(limited.post([&] {
+      TEST_CHECK(std::this_thread::get_id() != caller);
+      done.release();
+    }));
+    TEST_CHECK(limited.workerCount() == 1);
+    resume.release();
+    TEST_CHECK(done.try_acquire_for(2s));
+  }
+
   // A task in progress must finish in both cases. Only the script event
   // queue must also drain its pending tasks.
   for (const auto mode : {DemandQueue::Shutdown::Drain, DemandQueue::Shutdown::CancelPending}) {
@@ -61,4 +100,41 @@ int main() {
     stop.join();
     TEST_CHECK(completed == (mode == DemandQueue::Shutdown::Drain ? 2 : 1));
   }
+
+  // Exercise the real runtime. A failed initial post and its failed retry
+  // keep the load pending without spinning or executing Luau inline.
+  auto& scripts = DemandQueueTestAccess::scripts();
+  scripting::ScriptApiContext api;
+  scripting::ScriptRuntime runtime("test/demand:service", {}, api, {});
+  auto& state = scripting::PluginStateStore::instance();
+  DemandQueueTestAccess::failStarts(scripts, true);
+  runtime.start("=demand",
+                "noctalia.state.set('loaded', true)\n"
+                "function ping() noctalia.state.set('ping', true) end\n"
+                "function onExit() noctalia.state.set('exit', true) end\n", {});
+  for (auto& fn : DeferredCall::takePending()) fn();
+  TEST_CHECK(DeferredCall::takePending().empty());
+  TEST_CHECK(!state.get("test/demand", "loaded"));
+  TEST_CHECK(runtime.enqueueCall("ping", {}));
+  DemandQueueTestAccess::failStarts(scripts, false);
+  for (auto& fn : DeferredCall::takePending()) fn();
+  const auto idleDeadline = std::chrono::steady_clock::now() + 6s;
+  while (scripts.workerCount() && std::chrono::steady_clock::now() < idleDeadline) {
+    std::this_thread::sleep_for(5ms);
+  }
+  TEST_CHECK(!scripts.workerCount() && state.get("test/demand", "ping") == "true");
+
+  // Stop before the deferred retry runs. No worker can run onExit.
+  DemandQueueTestAccess::failStarts(scripts, true);
+  TEST_CHECK(runtime.enqueueUpdate({}));
+  std::thread stop([&] {
+    runtime.stop();
+    done.release();
+  });
+  TEST_CHECK(done.try_acquire_for(2s));
+  stop.join();
+  DemandQueueTestAccess::failStarts(scripts, false);
+  for (auto& fn : DeferredCall::takePending()) fn();
+  TEST_CHECK(!state.get("test/demand", "exit") && LuauHost::memorySnapshot().empty());
+  TEST_CHECK(!scripts.workerCount() && !runtime.enqueueUpdate({}));
 }

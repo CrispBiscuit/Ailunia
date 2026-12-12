@@ -13,8 +13,8 @@ namespace scripting {
   ScriptWorkerPool::ScriptWorkerPool(std::size_t workerCount)
       : m_queue("ail-script", std::clamp<std::size_t>(workerCount, 1, 8), DemandQueue::Shutdown::Drain) {}
 
-  void ScriptWorkerPool::post(std::function<void()> task) {
-    m_queue.post(std::move(task));
+  bool ScriptWorkerPool::post(std::function<void()> task) {
+    return m_queue.post(std::move(task), DemandQueue::StartFailure::Reject);
   }
 
 } // namespace scripting

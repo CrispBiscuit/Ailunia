@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <pthread.h>
+#include <system_error>
 #include <utility>
 
 DemandQueue::DemandQueue(std::string name, std::size_t parallelism, Shutdown shutdown, std::size_t maxQueued,
@@ -11,12 +12,16 @@ DemandQueue::DemandQueue(std::string name, std::size_t parallelism, Shutdown shu
 
 DemandQueue::~DemandQueue() { stop(); }
 
+std::jthread DemandQueue::startWorker(DemandQueue& queue, Slot& slot) {
+  return std::jthread([&queue, &slot] { queue.run(slot); });
+}
+
 std::size_t DemandQueue::workerCount() const {
   std::scoped_lock lock(m_mutex);
   return m_live;
 }
 
-bool DemandQueue::post(Task task) {
+bool DemandQueue::post(Task task, StartFailure failure) {
   if (!task) return false;
   std::jthread retired;
   {
@@ -27,11 +32,20 @@ bool DemandQueue::post(Task task) {
     // timing out both happen under this lock: neither can strand a new job.
     if (m_tasks.size() >= m_live - m_busy && m_live < m_slots.size()) {
       auto& slot = *std::ranges::find(m_slots, false, &Slot::live);
-      std::jthread worker([this, &slot] { run(slot); });
-      retired = std::move(slot.thread);
-      slot.thread = std::move(worker);
-      slot.live = true;
-      ++m_live;
+      try {
+        auto worker = m_startWorker(*this, slot);
+        retired = std::move(slot.thread);
+        slot.thread = std::move(worker);
+        slot.live = true;
+        ++m_live;
+      } catch (const std::system_error&) {
+        // A live worker will take the job once free. With none, the caller
+        // must see the failure before we accept work that cannot run.
+        if (m_live == 0) {
+          if (failure == StartFailure::Reject) return false;
+          throw;
+        }
+      }
     }
     m_tasks.push_back(std::move(task));
   }
