@@ -58,8 +58,18 @@ int main() {
   TEST_CHECK(schedule.deadline() == now + 10s);
   schedule.rendered(now + 7s);
   TEST_CHECK(schedule.deadline() == now + 11s);
+  if (fd >= 0) TEST_CHECK(!(pageEntry(fd, probe, page) & kPresent));
+  TEST_CHECK(*value == 42);
+  // A loop turn at the graphics deadline can release finished surfaces.
+  // It must not evict code, change the next wake or defer the full sweep.
+  TEST_CHECK(schedule.nextWakeMs(now + 9s) == 2000);
+  schedule.maybeRun(now + 10s);
+  TEST_CHECK(schedule.deadline() == now + 11s);
+  if (fd >= 0) TEST_CHECK(pageEntry(fd, probe, page) & kPresent);
   schedule.rendered(now + 34s);
   TEST_CHECK(schedule.deadline() == now + 35s);
+  schedule.maybeRun(now + 35s);
+  TEST_CHECK(schedule.deadline() == now + 65s);
   if (fd >= 0) {
     TEST_CHECK(!(pageEntry(fd, probe, page) & kPresent));
     TEST_CHECK(pageEntry(fd, data, page) & kPresent);

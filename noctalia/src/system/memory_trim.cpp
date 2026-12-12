@@ -341,11 +341,20 @@ namespace memory_trim {
   }
 
   void Schedule::maybeRun(Clock::time_point now) {
-    if (now < deadline()) return;
+    if (now < deadline()) {
+#ifdef NOCTALIA_HAVE_ZUI
+      if (now >= m_nextGraphics) {
+        m_nextGraphics = now + kGraphicsInterval;
+        ailunia_zui_trim_idle();
+      }
+#endif
+      return;
+    }
     const auto started = Clock::now();
     m_periodic = now + kMaxInterval;
     m_quiet = Clock::time_point::max();
 #ifdef NOCTALIA_HAVE_ZUI
+    m_nextGraphics = now + kGraphicsInterval;
     ailunia_zui_trim_idle();
 #endif
     purgeAllocator();

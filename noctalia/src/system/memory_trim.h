@@ -34,6 +34,7 @@ namespace memory_trim {
   constexpr auto kInitialDelay = std::chrono::seconds(5);
   constexpr auto kQuietDelay = std::chrono::seconds(4);
   constexpr auto kMaxInterval = std::chrono::seconds(30);
+  constexpr auto kGraphicsInterval = std::chrono::seconds(5);
 
   // Collapse an entire burst into one reclaim after its last frame. The
   // regular deadline still bounds retention when a clock ticks every second.
@@ -48,6 +49,9 @@ namespace memory_trim {
   private:
     Clock::time_point m_periodic;
     Clock::time_point m_quiet = Clock::time_point::max();
+    // A busy bar should not defer retiring idle surfaces. This is a throttle
+    // on existing event-loop turns, never a reason to wake the process.
+    Clock::time_point m_nextGraphics = m_periodic;
   };
 
 } // namespace memory_trim
