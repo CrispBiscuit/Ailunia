@@ -641,19 +641,34 @@ void GlesRenderBackend::drawFullscreenTint(Color color) {
   ensureFullscreenTintProgram();
   glUseProgram(m_fullscreenTintProgram.id());
   const GLint colorLoc = glGetUniformLocation(m_fullscreenTintProgram.id(), "u_color");
-  glUniform4f(colorLoc, color.r, color.g, color.b, color.a);
+  // Public colors are straight RGBA. This pass blends premultiplied input.
+  glUniform4f(colorLoc, color.r * color.a, color.g * color.a, color.b * color.a, color.a);
   drawFullscreenQuad(m_fullscreenTintProgram);
 }
 
-void GlesRenderBackend::drawFramebufferBlur(
-    TextureId sourceTexture, std::uint32_t width, std::uint32_t height, float directionX, float directionY, float radius
-) {
-  if (sourceTexture == 0) {
-    return;
+bool GlesRenderBackend::blurFramebuffer(const RenderFramebuffer& target, float radius, int rounds) {
+  if (!target.valid()) {
+    return false;
   }
-
+  if (radius < 1.0F || rounds <= 0) {
+    return true;
+  }
+  const auto width = target.width();
+  const auto height = target.height();
+  const auto scratch = createFramebuffer(width, height);
+  if (!scratch || !scratch->valid()) {
+    return false;
+  }
   m_blurProgram.ensureInitialized();
-  m_blurProgram.draw(sourceTexture, width, height, directionX, directionY, radius);
+  setViewport(width, height);
+  setBlendMode(RenderBlendMode::Disabled);
+  for (int round = 0; round < rounds; ++round) {
+    bindFramebuffer(*scratch);
+    m_blurProgram.draw(target.colorTexture(), width, height, 1.0F, 0.0F, radius);
+    bindFramebuffer(target);
+    m_blurProgram.draw(scratch->colorTexture(), width, height, 0.0F, 1.0F, radius);
+  }
+  return true;
 }
 
 void GlesRenderBackend::ensureFullscreenTextureProgram() {

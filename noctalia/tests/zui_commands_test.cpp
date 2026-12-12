@@ -55,6 +55,38 @@ namespace {
     }
   };
 
+  void checkBlur(ZuiRenderBackend& renderer, RenderTarget& target) {
+    auto layer = renderer.createFramebuffer(target.bufferWidth(), target.bufferHeight());
+    TEST_CHECK(layer && layer->valid() && !layer->colorTextureYInverted());
+    const float scale = target.contentScale();
+    auto record = [&](float radius, int rounds) {
+      TEST_CHECK(renderer.beginFrame(target));
+      TEST_CHECK(!renderer.blurFramebuffer(*layer, radius, rounds));
+      renderer.bindFramebuffer(*layer);
+      renderer.clear(rgba(0.2F, 0.4F, 0.6F, 1.0F));
+      TEST_CHECK(renderer.blurFramebuffer(*layer, radius, rounds));
+      renderer.bindDefaultFramebuffer();
+      renderer.drawFullscreenTexture(layer->colorTexture(), layer->colorTextureYInverted());
+      renderer.endFrame(target);
+      float reach = 0;
+      for (const auto& command : commands) {
+        if (command.kind == AILUNIA_ZUI_COMMAND_PUSH && command.reserved != 0) {
+          TEST_CHECK(reach == 0);
+          reach = static_cast<float>(command.reserved) * scale / 1000.0F;
+        }
+      }
+      return reach;
+    };
+    // Both kernels have exactly the same tap positions at radius 12.
+    // Four independent rounds double the standard deviation, not the radius per pass.
+    TEST_CHECK(std::abs(record(12, 1) - 12) < 0.002F);
+    TEST_CHECK(std::abs(record(12, 4) - 24) < 0.002F);
+    TEST_CHECK(record(12, 0) == 0);
+    TEST_CHECK(record(0.9F, 3) == 0);
+    // R=20, three rounds of the GLES shader have per-axis variance 237.498.
+    TEST_CHECK(std::abs(record(20, 3) - 34.3902F) < 0.002F);
+  }
+
   void checkProgress(ZuiRenderBackend& renderer, RenderTarget& target) {
     constexpr float pi = std::numbers::pi_v<float>;
     RingNode ring;
@@ -594,6 +626,7 @@ int main() {
   TEST_CHECK(!renderer.uploadGlyphBitmap(1025, 1, pixels.data(), 1025 * 4));
   renderer.drawFullscreenTint(white);
   renderer.endFrame(target);
+  checkBlur(renderer, target);
   checkProgress(renderer, target);
   TEST_CHECK(!releaseWhenIdle);
   target.setReleaseSwapchainWhenIdle(true);

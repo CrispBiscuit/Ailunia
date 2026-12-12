@@ -134,7 +134,6 @@ void WallpaperRenderer::renderToFramebuffer(const RenderFramebuffer& target) {
       || m_backend == nullptr
       || m_target == nullptr
       || !m_target->isReady()
-      || m_tex1 == 0
       || !target.valid()) {
     return;
   }
@@ -144,11 +143,19 @@ void WallpaperRenderer::renderToFramebuffer(const RenderFramebuffer& target) {
   const auto drawStart = std::chrono::steady_clock::now();
   m_backend->bindFramebuffer(target);
   m_backend->setViewport(m_bufferWidth, m_bufferHeight);
+  if (m_tex1 == 0) {
+    // Keep the tint while the first asynchronous wallpaper is pending.
+    m_backend->clear(rgba(0.0F, 0.0F, 0.0F, 0.0F));
+    return;
+  }
   m_backend->clear(rgba(0.0F, 0.0F, 0.0F, 1.0F));
   m_backend->setBlendMode(RenderBlendMode::StraightAlpha);
 
-  auto sw = static_cast<float>(m_logicalWidth);
-  auto sh = static_cast<float>(m_logicalHeight);
+  // Recorded commands cover the layer in pixels, with scaling on replay.
+  // The GLES wallpaper shader uses logical sizes for Center and Repeat.
+  const bool customShader = m_backend->supportsCustomPrograms();
+  const auto sw = static_cast<float>(customShader ? m_logicalWidth : target.width());
+  const auto sh = static_cast<float>(customShader ? m_logicalHeight : target.height());
 
   TextureId tex2 = (m_tex2 != 0) ? m_tex2 : m_tex1;
   float progress = (m_tex2 != 0) ? m_progress : 0.0F;
@@ -181,18 +188,15 @@ void WallpaperRenderer::renderToFramebuffer(const RenderFramebuffer& target) {
 }
 
 void WallpaperRenderer::renderBackdropContent(RenderFramebuffer& target, const BackdropPostProcessOptions& options) {
-  if (m_backend == nullptr || !target.valid()) {
+  if (m_graphicsResetPending || !m_backend || !m_target || !m_target->isReady() || !target.valid()) {
     return;
   }
 
   renderToFramebuffer(target);
 
-  if (options.blurRadius >= 0.5F && options.blurRounds > 0) {
-    const auto scratch = createFramebuffer(target.width(), target.height());
-    if (scratch == nullptr || !scratch->valid()) {
-      return;
-    }
-    blur(target, *scratch, options.blurRadius, options.blurRounds);
+  if (m_tex1 != 0) {
+    // If scratch allocation fails, still apply the user's tint to the image.
+    m_backend->blurFramebuffer(target, options.blurRadius, options.blurRounds);
   }
 
   if (options.tintIntensity > kMinimumPostProcessAlpha) {
@@ -200,16 +204,21 @@ void WallpaperRenderer::renderBackdropContent(RenderFramebuffer& target, const B
   }
 }
 
-void WallpaperRenderer::presentTexture(TextureId texture) {
+void WallpaperRenderer::presentFramebuffer(const RenderFramebuffer& target) {
   if (m_graphicsResetPending
       || m_backend == nullptr
       || m_target == nullptr
       || !m_target->isReady()
-      || texture == TextureId{}) {
+      || !target.valid()) {
     return;
   }
 
-  blitToSurface(texture);
+  makeCurrent();
+  m_backend->bindDefaultFramebuffer();
+  m_backend->setViewport(m_bufferWidth, m_bufferHeight);
+  m_backend->setBlendMode(RenderBlendMode::Disabled);
+  m_backend->clear(rgba(0.0F, 0.0F, 0.0F, 0.0F));
+  m_backend->drawFullscreenTexture(target.colorTexture(), target.colorTextureYInverted());
   swapBuffers();
 }
 
@@ -240,24 +249,6 @@ void WallpaperRenderer::restoreAfterGraphicsReset(GlSharedContext& shared) {
   }
 }
 
-void WallpaperRenderer::blur(RenderFramebuffer& target, RenderFramebuffer& scratch, float radius, int rounds) {
-  if (m_backend == nullptr || !target.valid() || !scratch.valid() || radius < 0.5F || rounds <= 0) {
-    return;
-  }
-
-  makeCurrent();
-  m_backend->setViewport(target.width(), target.height());
-  m_backend->setBlendMode(RenderBlendMode::Disabled);
-
-  for (int round = 0; round < rounds; ++round) {
-    m_backend->bindFramebuffer(scratch);
-    m_backend->drawFramebufferBlur(target.colorTexture(), target.width(), target.height(), 1.0F, 0.0F, radius);
-
-    m_backend->bindFramebuffer(target);
-    m_backend->drawFramebufferBlur(scratch.colorTexture(), scratch.width(), scratch.height(), 0.0F, 1.0F, radius);
-  }
-}
-
 void WallpaperRenderer::tint(RenderFramebuffer& target, Color color, float intensity) {
   if (m_backend == nullptr || !target.valid() || intensity <= kMinimumPostProcessAlpha) {
     return;
@@ -266,24 +257,8 @@ void WallpaperRenderer::tint(RenderFramebuffer& target, Color color, float inten
   makeCurrent();
   m_backend->bindFramebuffer(target);
   m_backend->setViewport(target.width(), target.height());
-  // Premultiplied so the tint leaves the backdrop opaque; straight alpha would also blend alpha to 1 - t + t^2.
   m_backend->setBlendMode(RenderBlendMode::PremultipliedAlpha);
-  m_backend->drawFullscreenTint(rgba(color.r * intensity, color.g * intensity, color.b * intensity, intensity));
-}
-
-void WallpaperRenderer::blitToSurface(TextureId texture) {
-  if (m_backend == nullptr || m_target == nullptr || !m_target->isReady() || texture == 0) {
-    return;
-  }
-
-  makeCurrent();
-  m_backend->bindDefaultFramebuffer();
-  m_backend->setViewport(m_bufferWidth, m_bufferHeight);
-  m_backend->setBlendMode(RenderBlendMode::Disabled);
-  m_backend->clear(rgba(0.0F, 0.0F, 0.0F, 0.0F));
-  // Offscreen framebuffers use GL convention (Y=0 at bottom), while the
-  // window surface uses top-left logical coordinates.
-  m_backend->drawFullscreenTexture(texture, true);
+  m_backend->drawFullscreenTint(rgba(color.r, color.g, color.b, intensity));
 }
 
 void WallpaperRenderer::swapBuffers() {

@@ -69,7 +69,7 @@ void BackdropSurface::render() {
   m_contentDirty = false;
 
   requestFrame();
-  m_wallpaperRenderer.presentTexture(target->colorTexture());
+  m_wallpaperRenderer.presentFramebuffer(*target);
 }
 
 void BackdropSurface::setBlurIntensity(float v) noexcept {

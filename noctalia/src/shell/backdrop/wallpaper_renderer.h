@@ -36,9 +36,8 @@ public:
       std::uint32_t bufferWidth, std::uint32_t bufferHeight, std::uint32_t logicalWidth, std::uint32_t logicalHeight
   );
   void render();
-  // Renders into target; the blur scratch framebuffer lives only for this call.
   void renderBackdropContent(RenderFramebuffer& target, const BackdropPostProcessOptions& options);
-  void presentTexture(TextureId texture);
+  void presentFramebuffer(const RenderFramebuffer& target);
   void invalidateGpuResources();
   void prepareForGraphicsReset() noexcept;
   void restoreAfterGraphicsReset(GlSharedContext& shared);
@@ -56,9 +55,7 @@ public:
 private:
   void cleanup();
   void renderToFramebuffer(const RenderFramebuffer& target);
-  void blur(RenderFramebuffer& target, RenderFramebuffer& scratch, float radius, int rounds);
   void tint(RenderFramebuffer& target, Color color, float intensity);
-  void blitToSurface(TextureId texture);
   void swapBuffers();
   void checkGraphicsReset();
 

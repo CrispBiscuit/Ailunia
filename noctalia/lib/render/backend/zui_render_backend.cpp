@@ -31,6 +31,19 @@ namespace {
     return direction == GradientDirection::Horizontal ? 90.0F : 180.0F;
   }
 
+  // Per-axis second moment of the normalized kernel in BlurProgram.
+  // filter.frag uses the same weights at radius 12, stepping by reach / 12.
+  double blurVariance(double radius) {
+    double sum = 1.0;
+    double moment = 0.0;
+    for (int i = 1; i <= 40 && i <= radius; ++i) {
+      const double weight = 2.0 * std::exp(-2.0 * i * i / (radius * radius));
+      sum += weight;
+      moment += i * i * weight;
+    }
+    return moment / sum;
+  }
+
   bool traceLayers() {
     static const bool enabled = std::getenv("NOCTALIA_ZUI_LAYER_TRACE") != nullptr;
     return enabled;
@@ -57,6 +70,7 @@ namespace {
 
     bool valid() const noexcept override { return m_valid; }
     TextureId colorTexture() const noexcept override { return m_valid ? m_texture : TextureId{}; }
+    bool colorTextureYInverted() const noexcept override { return false; }
     std::uint32_t width() const noexcept override { return m_width; }
     std::uint32_t height() const noexcept override { return m_height; }
 
@@ -1017,16 +1031,19 @@ void ZuiRenderBackend::drawFullscreenTint(Color color) {
   append(command);
 }
 
-void ZuiRenderBackend::drawFramebufferBlur(
-    TextureId sourceTexture, std::uint32_t width, std::uint32_t height, float directionX, float directionY, float radius
-) {
-  (void)width;
-  (void)height;
-  (void)directionX;
-  (void)directionY;
-  if (Layer* layer = layerForTexture(sourceTexture); layer != nullptr) {
-    layer->blur = std::max(layer->blur, radius);
+bool ZuiRenderBackend::blurFramebuffer(const RenderFramebuffer& target, float radius, int rounds) {
+  auto* layer = currentLayer();
+  if (!layer || layer->framebuffer != &target || !target.valid()) {
+    return false;
   }
+  if (radius >= 1.0F && rounds > 0) {
+    // Convolution adds variances. Record one equivalent filter and avoid
+    // allocating an empty scratch layer or replaying the image per pass.
+    static const double unitVariance = blurVariance(12) / (12 * 12);
+    const double variance = blurVariance(radius) * rounds / unitVariance;
+    layer->blur = static_cast<float>(std::sqrt(layer->blur * layer->blur + variance));
+  }
+  return true;
 }
 
 bool ZuiRenderBackend::glyphAtlasReady() const {
@@ -1182,8 +1199,10 @@ void ZuiRenderBackend::replayLayer(const Layer& layer, const Mat3& transform, fl
     blur.transform[3] = 1.0F;
     blur.clip = ailunia_zui_rect{0.0F, 0.0F, static_cast<float>(layer.width), static_cast<float>(layer.height)};
     blur.flags = AILUNIA_ZUI_FLAG_HAS_CLIP;
-    // The shim reads blur from the reserved field; see addPush.
-    blur.reserved = static_cast<std::uint32_t>(std::max(0.0F, layer.blur) * 1000.0F);
+    // Recorded radii are in layer pixels. zui applies the output scale to
+    // logical units at submission. Account for the replay transform once.
+    const float scale = std::sqrt(std::abs(world.m[0] * world.m[4] - world.m[1] * world.m[3]));
+    blur.reserved = static_cast<std::uint32_t>(std::round(layer.blur * scale * 1000.0F));
     append(blur);
   }
   if (layer.background.a > 0.0F) {

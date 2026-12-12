@@ -56,10 +56,7 @@ public:
   ) override;
   void drawFullscreenTexture(TextureId texture, bool flipY) override;
   void drawFullscreenTint(Color color) override;
-  void drawFramebufferBlur(
-      TextureId sourceTexture, std::uint32_t width, std::uint32_t height, float directionX, float directionY,
-      float radius
-  ) override;
+  bool blurFramebuffer(const RenderFramebuffer& target, float radius, int rounds) override;
 
   TextureManager& textureManager() override { return m_textureManager; }
 
