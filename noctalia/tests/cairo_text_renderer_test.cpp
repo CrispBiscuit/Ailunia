@@ -4,9 +4,138 @@
 
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <string>
 #include <string_view>
+#include <vector>
 #include <wayland-util.h>
+
+// Use the real Pango and Cairo paths with a recording atlas. No GPU is needed.
+class CairoTextRendererTestAccess final : public GlyphAtlasBackend {
+public:
+  std::uint64_t generation = 1;
+  bool failUpload = false;
+  unsigned uploads = 0;
+  std::uint32_t page = 0;
+  const GlyphAtlasQuad* submitted = nullptr;
+  std::vector<GlyphAtlasQuad> quads;
+  Color color;
+  Mat3 transform;
+
+  bool glyphAtlasReady() const override { return true; }
+  std::uint64_t glyphAtlasGeneration() const noexcept override { return generation; }
+  std::optional<GlyphAtlasSpot> uploadGlyphBitmap(int, int, const std::uint8_t*, int) override {
+    ++uploads;
+    if (failUpload) {
+      return std::nullopt;
+    }
+    return GlyphAtlasSpot{.page = static_cast<std::uint32_t>(generation), .x = static_cast<int>(uploads)};
+  }
+  void drawGlyphAtlas(
+      std::uint32_t id, const GlyphAtlasQuad* data, std::size_t count, const Color& ink, const Mat3& world
+  ) override {
+    page = id;
+    submitted = data;
+    quads.assign(data, data + count);
+    color = ink;
+    transform = world;
+  }
+  bool draw(
+      CairoTextRenderer& renderer, std::string_view text, float scale = 1.0F, Color ink = {}, Mat3 world = {},
+      bool markup = false, float width = 0.0F, const TextFont& font = {}
+  ) {
+    submitted = nullptr;
+    quads.clear();
+    return renderer.drawWithGlyphAtlas(
+        *this, scale, 0.0F, 0.0F, text, 14.0F, ink, world, font, width, 1, TextAlign::Start, TextEllipsize::End, markup
+    );
+  }
+
+  static void checkRuns(CairoTextRenderer& renderer) {
+    CairoTextRendererTestAccess atlas;
+    constexpr std::string_view label = "12:34";
+    TEST_CHECK(atlas.draw(renderer, label, 1.25F));
+    const auto original = atlas.quads;
+    const auto uploads = atlas.uploads;
+    TEST_CHECK(!original.empty() && uploads > 0 && renderer.m_glyphRuns.size() == 1);
+    const auto* retained = renderer.m_glyphRuns.begin()->second.batches.at(atlas.page).data();
+    const auto ink = rgba(0.25F, 1.0F, 0.5F, 0.4F);
+    TEST_CHECK(atlas.draw(renderer, label, 1.25F, ink, Mat3::translation(1.2F, 4.9F)));
+    TEST_CHECK(atlas.submitted == retained && atlas.quads.size() == original.size() && atlas.uploads == uploads);
+    TEST_CHECK(std::memcmp(atlas.quads.data(), original.data(), original.size() * sizeof(GlyphAtlasQuad)) == 0);
+    TEST_CHECK(atlas.color == ink && atlas.transform.m[6] == snapToBufferPixel(1.2F, 1.25F));
+    TEST_CHECK(atlas.transform.m[7] == snapToBufferPixel(4.9F, 1.25F));
+
+    TEST_CHECK(atlas.draw(renderer, label));
+    TEST_CHECK(atlas.draw(renderer, label, 1.0F, {}, {}, false, 50.0F));
+    TEST_CHECK(atlas.draw(renderer, label, 1.0F, {}, {}, false, 50.001F));
+    TEST_CHECK(atlas.draw(renderer, label, 1.0F, {}, {}, false, 50.001F, {.features = "tnum"}));
+    TEST_CHECK(renderer.m_glyphRuns.size() == 5);
+    ++atlas.generation;
+    TEST_CHECK(atlas.draw(renderer, label, 1.25F));
+    TEST_CHECK(atlas.page == 2 && renderer.m_glyphRuns.size() == 1);
+    renderer.setBaseDirection(true);
+    TEST_CHECK(renderer.m_glyphRuns.empty());
+    TEST_CHECK(atlas.draw(renderer, "ABC العربية"));
+    renderer.setBaseDirection(false);
+    TEST_CHECK(renderer.m_glyphRuns.empty());
+    TEST_CHECK(atlas.draw(renderer, label));
+    renderer.setFontFamily("monospace");
+    TEST_CHECK(renderer.m_glyphRuns.empty());
+    TEST_CHECK(atlas.draw(renderer, label));
+    renderer.notifyFontConfigChanged();
+    TEST_CHECK(renderer.m_glyphRuns.empty());
+
+    constexpr std::string_view colored = "<span foreground='red'>A</span>";
+    TEST_CHECK(!atlas.draw(renderer, colored, 1.0F, {}, {}, true));
+    TEST_CHECK(!atlas.draw(renderer, colored, 1.0F, ink, {}, true));
+    TEST_CHECK(!atlas.submitted && renderer.m_glyphRuns.size() == 1);
+    TEST_CHECK(atlas.draw(renderer, colored)); // literal text uses a different key
+    renderer.invalidateGlyphTextures();
+    TEST_CHECK(renderer.m_glyphRuns.empty());
+    atlas.failUpload = true;
+    TEST_CHECK(!atlas.draw(renderer, label) && renderer.m_glyphRuns.empty());
+    atlas.failUpload = false;
+    TEST_CHECK(atlas.draw(renderer, label) && atlas.submitted);
+    renderer.abandonGlyphTextures();
+    TEST_CHECK(renderer.m_glyphRuns.empty());
+
+    TEST_CHECK(atlas.draw(renderer, std::string(CairoTextRenderer::kMaxRunQuads + 1, 'M')));
+    TEST_CHECK(atlas.draw(renderer, std::string(CairoTextRenderer::kMaxRunKeyBytes + 1, 'M'), 1.0F, {}, {}, false, 48));
+    TEST_CHECK(renderer.m_glyphRuns.empty());
+    for (std::size_t i = 0; i < CairoTextRenderer::kMaxGlyphRuns; ++i) {
+      TEST_CHECK(atlas.draw(renderer, std::to_string(i)));
+    }
+    TEST_CHECK(atlas.draw(renderer, "0") && atlas.draw(renderer, label));
+    TEST_CHECK(renderer.m_runLru.size() == CairoTextRenderer::kMaxGlyphRuns);
+    TEST_CHECK(renderer.m_glyphRuns.size() == renderer.m_runLru.size());
+    TEST_CHECK(renderer.m_runLru.back()->text == "2"); // "0" refreshed, "1" evicted
+    renderer.setFontFamily("sans-serif");
+
+    // An equal raster size can reuse the same Cairo scaled font across two
+    // outputs. Destination geometry must match a cold draw at the target scale.
+    auto glyph = [&](float scale, float size) {
+      atlas.quads.clear();
+      TEST_CHECK(renderer.drawWithGlyphAtlas(
+          atlas, scale, 0, 0, "M", size, {}, {}, {}, 0, 1, TextAlign::Start, TextEllipsize::End, false
+      ));
+      TEST_CHECK(atlas.quads.size() == 1);
+      return atlas.quads.front();
+    };
+    for (const auto targetScale : {1.0F, 1.25F}) {
+      const float other = targetScale == 1.0F ? 1.25F : 1.0F;
+      renderer.invalidateGlyphTextures();
+      const auto cold = glyph(targetScale, 20.0F / targetScale);
+      renderer.invalidateGlyphTextures();
+      glyph(other, 20.0F / other);
+      const auto warm = glyph(targetScale, 20.0F / targetScale);
+      for (std::size_t i = 0; i < 4; ++i) {
+        TEST_CHECK(std::abs(warm.dest[i] - cold.dest[i]) < 0.0001F);
+      }
+    }
+    renderer.invalidateGlyphTextures();
+  }
+};
 
 namespace {
 
@@ -161,5 +290,6 @@ int main() {
   middleEllipsisSpacingCase(renderer);
   fallbackEllipsisSpacingCase(renderer);
   fractionalScaleResizeStabilityCase();
+  CairoTextRendererTestAccess::checkRuns(renderer);
   return 0;
 }
