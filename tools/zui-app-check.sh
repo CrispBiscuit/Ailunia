@@ -442,6 +442,11 @@ if [ "${AILUNIA_SURFACE:-}" = screen-recorder-overlay ]; then
   python3 "$root/tools/check-recorder-frame.py" "$run/pre-record.png" "$run/shot.png" "${AILUNIA_SCALE:-1}"
 fi
 
+if [ "${AILUNIA_WALLPAPER_BENCH:-0}" = 1 ]; then
+  XDG_CONFIG_HOME="$config_home" XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$run/cache" \
+    XDG_DATA_HOME="$run/data" WAYLAND_DISPLAY="$(basename "$display")" XDG_RUNTIME_DIR="$run" \
+    python3 "$root/tools/wallpaper-bench.py" "$bin" "$app_pid" "$root/noctalia/assets/noctalia-wallpaper.png"
+fi
 sleep "$seconds"
 check_app_running
 
