@@ -132,6 +132,41 @@ public:
       for (std::size_t i = 0; i < 4; ++i) {
         TEST_CHECK(std::abs(warm.dest[i] - cold.dest[i]) < 0.0001F);
       }
+
+      auto aligned = [&](std::string_view text, TextAlign align, float width) {
+        atlas.quads.clear();
+        TEST_CHECK(renderer.drawWithGlyphAtlas(
+            atlas, targetScale, 0, 0, text, 16.0F, {}, {}, {}, width, 2, align, TextEllipsize::End, false
+        ));
+        TEST_CHECK(!atlas.quads.empty());
+        return atlas.quads;
+      };
+      // Label positions the entire measured block. Wider wrap constraints
+      // must not translate that block a second time, even after a cache hit.
+      const auto tolerance = 1.0F / targetScale;
+      for (bool rtl : {false, true}) {
+        renderer.setBaseDirection(rtl);
+        const auto content = rtl ? "مرحبا" : "Power";
+        const auto compact = aligned(content, TextAlign::Start, 0);
+        for (const auto align : {TextAlign::Start, TextAlign::Center, TextAlign::End}) {
+          const auto wide = aligned(content, align, 400);
+          const auto hit = aligned(content, align, 400);
+          TEST_CHECK(wide.size() == compact.size() && hit.size() == wide.size());
+          for (std::size_t i = 0; i < compact.size(); ++i) {
+            TEST_CHECK(std::abs(compact[i].dest[0] - wide[i].dest[0]) <= tolerance);
+            TEST_CHECK(hit[i].dest[0] == wide[i].dest[0]);
+          }
+        }
+      }
+      renderer.setBaseDirection(false);
+      // Shorter lines retain their relative indentation within the block.
+      for (const auto align : {TextAlign::Center, TextAlign::End}) {
+        const auto lines = aligned("MMMM\nM", align, 400);
+        TEST_CHECK(lines.size() == 5 && lines[4].dest[1] > lines[0].dest[1]);
+        const float span = lines[3].dest[0] - lines[0].dest[0];
+        const float indent = lines[4].dest[0] - lines[0].dest[0];
+        TEST_CHECK(span > 0 && std::abs(indent - (align == TextAlign::End ? span : span * 0.5F)) <= tolerance);
+      }
     }
     renderer.invalidateGlyphTextures();
   }

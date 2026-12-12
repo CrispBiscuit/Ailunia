@@ -1230,6 +1230,13 @@ bool CairoTextRenderer::drawWithGlyphAtlas(
   const float invScale = 1.0F / contentScale;
   const float pscale = 1.0F / static_cast<float>(PANGO_SCALE);
 
+  // Label positions the measured block. Pango returns ranges relative to
+  // the full wrap width. Match rasterizeLayout's integer-pixel origin and
+  // preserve the indentation of shorter lines within the block.
+  PangoRectangle logical{};
+  pango_layout_get_extents(layout, nullptr, &logical);
+  const int blockLeft = logical.x / PANGO_SCALE * PANGO_SCALE;
+
   GlyphBatches batches;
   std::size_t emitted = 0;
   bool uploadFailed = false;
@@ -1252,7 +1259,7 @@ bool CairoTextRenderer::drawWithGlyphAtlas(
       );
       float penX = 0.0F;
       if (rangeCount > 0) {
-        penX = static_cast<float>(std::min(ranges[0], ranges[1])) * pscale * invScale;
+        penX = static_cast<float>(std::min(ranges[0], ranges[1]) - blockLeft) * pscale * invScale;
       }
       g_free(ranges);
 
