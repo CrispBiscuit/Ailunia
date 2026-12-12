@@ -1371,6 +1371,7 @@ if build_tests
     'firefox_theme_manifest',
     'fixed_palette_json',
     'font_family_catalog',
+    'glyph_registry',
     'google_client_calendar_list',
     'google_client_reminders',
     'greeter_appearance_sync',
