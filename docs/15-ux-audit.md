@@ -13,17 +13,33 @@
 - **系统曲线**　原来的 zui 路径直接拉伸一行按通道编码的样本。现在 [GraphNode](../noctalia/src/shell/render/graph_node.cpp) 把 GLES 使用的 Hermite 插值换算为三次贝塞尔曲线，平移滚动时保留裁剪。实测曲线能随时间更新，关闭后再打开仍正常。图中的 CPU 负载和时间属于各自会话。
 - **图标**　单色图标按覆盖率复用字形图集，原位更新会更换缓存条目。[命令回归](../noctalia/tests/zui_commands_test.cpp) 覆盖变色、修改遮罩、图层重放和多条曲线。[维护者补图](https://github.com/lovesion/Ailunia/issues/4#issuecomment-7647006213)明确显示 CPU 与网络为绿色竖条，内存为红色块，数值旁图标可见。这与上面的系统曲线故障吻合，未从该图发现另一处独立的小图标缺失。
 
+[维护者在 Intel UHD 770 / i915 上复测](https://github.com/lovesion/Ailunia/pull/3#issuecomment-7647991414)了 `5f868302`。在同机无头 umbriel 中，农历插件底板连续，内置系统页的 CPU、内存恢复为曲线。用真实下载和上传产生 154.9 / 165.5 kB/s 流量时，上下行曲线和小图标均可见。该留言中的桌面内存数据采自安装 PR 之前的 `master`，见[内存对照](16-memory.md)。
+
 离线环境没有实际网络流量。为核对双线，在单独的测试程序 `972ab740` 中仅将网络字节计数替换成两组周期性样本。系统页使用实际采样、历史队列和布局，滚动后关闭再打开，仍可看到两个不同的峰。模拟计数没有编入交付版本。
 
 ![系统页重新打开后的模拟上下行曲线](assets/issue4-network-sample.png)
 
-另用[固定双序列](../tests/fixtures/plugins/graph-review/panel.luau)对照两种后端。取物理像素 (803,108) 起的 945×130 区域，按列取各颜色像素的纵坐标中位数。按 8 位 RGB 取色，青色用 `G>125, G-R>45, B-R>30`，紫色用 `R>125, B>140, B-G>35, R-G>25`。两种后端同时检出青色 945 列，紫色因交叉覆盖同时检出 908 列。中心偏差中位数均为 0，最大分别为 0.5 和 1 像素。分段填充的左右两侧补透明采样边，描边接点使用圆头。局部 x=883、y=86…117 与左右各隔 2 列均值的单通道平均绝对差由 3.47 降至 0.92 级，仍有细微抗锯齿差异。
+另用[固定双序列](../tests/fixtures/plugins/graph-review/panel.luau)对照两种后端。取物理像素 (803,108) 起的 945×130 区域，按列取各颜色像素的纵坐标中位数。按 8 位 RGB 取色，青色用 `G>125, G-R>45, B-R>30`，紫色用 `R>125, B>140, B-G>35, R-G>25`。两种后端同时检出青色 945 列。紫色受交叉覆盖影响，修正静态末值后同时检出 907 列。中心线偏差中位数均为 0，最大分别为 0.5 和 1 像素。
 
-![固定双序列横跨 zui 路径分段](assets/issue4-graph-zui.png)
+初版宽图填充在分片边缘出现暗线，增加透明采样边后，局部 x=883、y=86…117 与左右各隔 2 列均值的单通道平均绝对差由 3.47 降至 0.92 级。后来又用透明度 0.5、宽度 4 的水平白线排查圆头叠色。现在按实际线宽和可用空间分片，只有不透明描边在接点补圆头。该样例 945 列中，每列红通道峰值的范围从 139…197 收敛为 139。
+
+![静态双曲线在 1.25 倍缩放下的交叉和端点](assets/issue4-graph-zui.png)
+
+### 边界情况与重开
+
+复核时又找到了另一种小图标缺失。在没有顶栏、壁纸等常驻绘制表面的配置中，最后一个面板关闭会销毁共享图集。再次打开时，文字、图标和阴影缓存仍可能指向旧页。下面两图均为同一进程第二次打开系统页，分别来自 `beac6308` 与 `60a6d2a1`。这个条件与 #4 原图中的彩色条纹不同。
+
+| 旧图集页号被复用 | 识别新图集并重传 |
+| --- | --- |
+| ![重开时侧栏图标消失，标题变成短线](assets/issue4-reopen-before.png) | ![重开后图标和文字正常](assets/issue4-reopen-after.png) |
+
+每次重建共享图集分配新的代次。多个表面仍共享同一代，最后一个表面关闭后新建才会丢弃字形缓存和引用这些页的绘制层。仅含图像、曲线或矩形的层继续重放。[重开检查](../tools/check-reopened-panel.py)先确认首次前景可见和中间确实关窗，再比较标题、侧栏及卡片标签。旧版第二次打开时，标题最大通道差为 226。修复后连续 7 次打开，静态区域最大通道差为 1。
+
+[高图样例](../tests/fixtures/plugins/graph-review/tall.luau)在 2× 下超过 1024 像素的路径遮罩上限，zui 曾丢掉整条青色线。现在仅在超出图集尺寸时降低该遮罩的采样密度，保留逻辑尺寸及裁剪。青色线从 0 列恢复到 640 列，对照 GLES 的中心线偏差中位数 0.5 像素，最大 2.5 像素。另一个紫色序列的末样本为 0.6，原先静态控件默认滚动一格，显示了外推值 0.8。现在两端都从滚动进度 0 开始，按最后一列中心反推的读数从 0.799 变为 0.597。持续更新的系统控件仍显式设置滚动进度。
 
 ### 复现
 
-从仓库根目录运行。需要已经安装的对应插件，`LUNAR` 指向其含 `plugin.toml` 的目录。脚本创建自己的 headless 会话，可切换 `AILUNIA_RENDERER=gles` 做对照。
+从仓库根目录运行。日历示例需要已经安装的对应插件，`LUNAR` 指向其含 `plugin.toml` 的目录。脚本创建自己的 headless 会话，可切换 `AILUNIA_RENDERER=gles` 做对照。
 
 ```bash
 export NOCTALIA_BIN="$PWD/noctalia/build/ailunia" AILUNIA_RENDERER=zui
@@ -39,6 +55,11 @@ AILUNIA_SURFACE=control-center-system AILUNIA_RUN_DIR=/tmp/opencode/issue4-syste
 AILUNIA_SURFACE=plugin-custom AILUNIA_PLUGIN_PATH="$PWD/tests/fixtures/plugins/graph-review" \
   AILUNIA_PLUGIN_ID=local/graph-review AILUNIA_PLUGIN_PANEL=local/graph-review:panel \
   AILUNIA_RUN_DIR=/tmp/opencode/issue4-graph bash tools/zui-app-check.sh
+AILUNIA_SCALE=2 AILUNIA_SURFACE=plugin-custom AILUNIA_PLUGIN_PATH="$PWD/tests/fixtures/plugins/graph-review" \
+  AILUNIA_PLUGIN_ID=local/graph-review AILUNIA_PLUGIN_PANEL=local/graph-review:tall \
+  AILUNIA_RUN_DIR=/tmp/opencode/issue4-tall bash tools/zui-app-check.sh
+AILUNIA_SCALE=1 AILUNIA_OUTPUT_MODE=1280x720@60 AILUNIA_SURFACE=control-center-reopen \
+  AILUNIA_RUN_DIR=/tmp/opencode/issue4-reopen bash tools/zui-app-check.sh
 ```
 
 ### 放大壁纸的右边缘
@@ -47,7 +68,17 @@ AILUNIA_SURFACE=plugin-custom AILUNIA_PLUGIN_PATH="$PWD/tests/fixtures/plugins/g
 
 沿用上面的输出参数，运行 `AILUNIA_WALLPAPER_BENCH=edges AILUNIA_RUN_DIR=/tmp/opencode/issue4-edges bash tools/zui-app-check.sh`。独立的纯色基准检查顶栏下的所有像素，允许每通道最多 1 级舍入误差，并要求空闲前后及恢复原图完全相同。旧实现的浅色图最大误差 87，修复后通过。另用固定随机图和独立双线性缩放复核，最右两列最大误差由 86 降到 1。
 
-### 整合构建回归
+### 线程创建失败与文字测量
+
+- [按需队列测试](../noctalia/tests/demand_queue_test.cpp)仅对测试队列模拟线程创建返回 `EAGAIN`。扩容失败时已有工作线程继续接单。脚本池没有可用线程时，保留队列，下一轮事件循环重试一次。若仍失败，后续事件可重新触发调度，没有后续事件时插件不会自行恢复。此时停用插件会移除监听并释放 VM，记录警告且跳过 `onExit`。调用线程不执行用户脚本。
+- 同一份文字测试在英文界面通过、中文界面失败。1× 时 Pango 的插入省略号在英文会话宽 8 像素，在中文会话回退到 CJK 字体后宽 14 像素。后者保留 5 个字母，原来的字面样例含 6 个。现用具体等宽字体检查字面宽度，另保留系统 `monospace` 在四档缩放下的间距检查。原有 0.01 像素容差未放宽，未改系统字体或应用排版。
+- `dd3cb4ef` 构建树在 CachyOS 一次运行 219 项 Meson 测试，全部通过。使用相同的 `cairo_text_renderer_test` 在中文会话单独通过。Arch SDK 的 Zig 测试通过 7/7。
+
+### 最终包与此前回归
+
+`5d1b2ee` 的暂存安装包（程序 `d99e14a3`）使用仓库原有阈值重测了[两组各 20 个场景](assets/release-render-checks.csv)。官方录屏插件下各通过 19 个，仅换上本地补丁后各通过 20 个。独立检查 28 个入口，27 个通过，唯一失败项仍为录屏选区遮罩，零跳过。两组归档的 272 和 228 个日志文件中，未匹配到致命退出、zui 提交失败或图片上传失败。另测 #4 的日历和系统页、固定双线、2× 高图及无常驻表面重开，5 个入口均通过。固定双线和高图区域逐像素匹配 `60a6d2a1` 的结果。
+
+#### 此前整合构建
 
 使用同一份 `3a6169e7` 和仓库既有阈值，比较两套各 20 个场景。[逐项结果](assets/idle-render-checks.csv) 中 `exit=0` 表示通过，失败且未进入像素比较的项保留空值。
 

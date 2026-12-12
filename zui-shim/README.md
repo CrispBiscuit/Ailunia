@@ -41,6 +41,10 @@ zig build smoke           # 构建 C 版矩形冒烟程序
 - 文本走 `ailunia_zui_glyph_page()` + `ailunia_zui_glyph_update()` 写入共享
   glyph page，`GLYPHS` 命令携带 `ailunia_zui_quad[]`（dest 逻辑坐标，source
   页内像素）；一帧的 quad 平铺数组通过 `ailunia_zui_submit()` 一次传入。
+- `ailunia_zui_atlas_generation()` 返回当前显示连接的共享图集代次。新建图集时
+  分配新代次，即使地址或页号相同，旧的字形、图标、阴影坐标和相关录制层也要失效。
+  `ailunia_zui_uses_lavapipe()` 判断当前选中的物理设备，供后端区分 Mesa CPU 渲染。
+  两个查询都在 v3 增补，打包时一起重建 C++ 客户端和静态 shim。
 
 `PUSH` 的 `transform` 是 `[a b c d e f]` 2×3 列主序；`tag` 传给 zui 的
 scene diff，同一父组下的 tag 必须稳定且唯一。`tag = 0` 合法但不参与动效。

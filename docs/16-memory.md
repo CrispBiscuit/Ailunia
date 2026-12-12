@@ -1,5 +1,18 @@
 # Ailunia 常驻内存与 Calico 对照
 
+## Intel 原机与虚拟机的口径
+
+[维护者的画面复测](https://github.com/lovesion/Ailunia/pull/3#issuecomment-7647991414)在 Intel UHD 770 / i915、2560×1600、1.25× 的同机无头 umbriel 中确认了 [#4 的日历底板和真实网络曲线](15-ux-audit.md)。下表来自他随后提供的[同配置桌面复测](https://github.com/lovesion/Ailunia/pull/3#issuecomment-7648328250)。两个版本都是刚启动的 shell，各取 75 次，设置启用 13 个插件，实际加载 12 个 / 22 个 VM。除线程外单位为 MiB。
+
+| Intel 原机桌面 | 线程 | PSS | RSS | PSS_Anon | PSS_File | SwapPss | 匿名大页 | i915 驻留 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| master `b8d75c52f` | 32 | 83.56 | 104.00 | 60.14 | 23.38 | 0 | 0 | 60.38 |
+| PR `5f868302` | 15 | 59.09 | 70.37 | 41.87 | 17.18 | 0 | 0 | 54.21 |
+
+PSS 降 29.3%，RSS 降 32.3%，i915 驻留降 10.2%。RSS 低于 100，PSS 仍高于 50。两次都没有匿名大页，差值不能归为透明大页。该 PR 提交早于 `6e435ce` 的 Luau 小页调整，不能把后面客体测到的差值直接扣在这台机器上。原作者报告测试后已恢复 master，配置与状态文件不变。
+
+同一台机器另一次使用了 69 分钟的 master 有 36 个线程、12 个插件、26 个 VM，申请 24,208 KiB，`tordex/stdout` 没有加载。PSS / RSS 为 220.75 / 268.27，PSS_Anon 200.80，SwapPss 28.27，匿名大页 46.00，i915 驻留中位数 261.39、峰值 277.50。这组与刚启动时的工作负载不同，不能作为上表计算降幅的基线。以上是原作者给出的汇总，未收到原始 CSV。i915 驻留不能与 RSS 相加。[已请求更新后的长时观察](https://github.com/lovesion/Ailunia/pull/3#issuecomment-7648363894)。
+
 ## 2026-12-12 · 空闲桌面、插件和可见响应
 
 首组测量对比 [PR #3](https://github.com/lovesion/Ailunia/pull/3) 更新前的程序（SHA-256 前缀 `f69f8247`）与 [`ac85f71`](https://github.com/CrispBiscuit/Ailunia/commit/ac85f71e47f4db57becbebdb66f55f5625f434c2)（构建树 `3a6169e7`，安装树 `c5a1a283`）。下方保留前几次迭代，不能把各轮的节省相加。Meson 安装时移除构建目录的 RUNPATH，核对过两个 ELF，差异仅在 `.dynstr` 和 `.dynamic`。
@@ -94,6 +107,34 @@
 | `ailunia msg` | 16.46 ms | 99.34 ms | 16.61 ms | 54.41 ms |
 | `ailuniactl` | 1.89 ms | 81.13 ms | 1.84 ms | 38.05 ms |
 
+### 关闭最后一个绘制表面后的内存
+
+这项诊断只适用于关闭了壁纸、顶栏、Dock、桌面组件等常驻表面的配置。每次关闭系统页都会释放最后一个绘制目标。普通桌面的静态壁纸休眠保留共享设备，走的是另一条路径。
+
+在离线客体依次打开、关闭系统页 7 次。前六次关窗各等 6 秒，最后一次等 31 秒，每次读 5 个样本。基线为 `e3e8585`（`60a6d2a1`），已包括图集重建修复。对照为 [`5d1b2ee`](https://github.com/CrispBiscuit/Ailunia/commit/5d1b2ee77b54e3c131b6979a09dc901308f87221)（`dd3cb4ef`）。两组每次关窗均为 7 线程，SwapPss 为 0。复开后标题、侧边栏和卡片标题相对各自第一次截图的最大通道差均不超过 1。[每次关窗的数据](assets/surface-lifetime.csv)
+
+| 关窗后 | 首次 PSS / RSS | 第七次 PSS / RSS | 匿名大页变化 |
+| --- | ---: | ---: | ---: |
+| 默认卸载 | 27.20 / 30.13 | 39.99 / 43.51 | 2 → 14 |
+| 保留已加载的 Lavapipe 库 | 27.79 / 30.80 | 28.64 / 32.24 | 2 → 2 |
+
+首次关窗多驻留 0.67 MiB RSS。第七次关窗时，RSS 比基线低 11.27 MiB。旧路径每轮多出 10 MiB 匿名可执行映射，其中 2 MiB 实际驻留。结果限于本机的 Mesa 26.3.1、LLVM 23.1.5 与透明大页设置。
+
+只创建 Vulkan 实例、枚举物理设备或创建再销毁逻辑设备时没有复现。同一 Wayland 表面的[独立绘图对照](assets/driver-mapping.csv)固定画一张图片和一个矩形。只建立目标不绘图（`target`）时，没有新增 `rwxp` 驻留。实际绘制后默认卸载（`shot`）或仅持有加载器（`loader`）时，这类映射的 RSS 从 2 增至 10 MiB。仅持有已载入的软件驱动（`driver`）时，五次均为 2 MiB，三组首尾截图哈希相同。独立程序按映射权限汇总，桌面测试另核对了匿名映射。证据能区分重复加载与单纯建销设备，尚不能归因到具体分配函数。
+
+[后端](../noctalia/lib/render/backend/zui_render_backend.cpp)只在当前 Vulkan 物理设备为 CPU 且名称匹配 llvmpipe 或 lavapipe 时，使用 [RTLD_NOLOAD](https://man7.org/linux/man-pages/man3/dlopen.3.html) 取得 `libvulkan_lvp.so` 的引用，渲染器清理时归还。查不到该已加载库就沿用旧路径。设备、实例、图集和交换链仍按原生命周期释放。硬件显卡不会走这项软件驱动优化。
+
+早期试验中，每次重开通过 `runuser` 调用 `ailunia msg`，6 次回复时间的中位数为 66.5 → 82.0 ms，包含启动与进程退出。独立绘图程序排除首帧后，从请求帧到 Wayland 往返的中位数是 64.70 → 59.82 ms。两组计时终点都不是屏幕首次可见。
+
+随后单独做[同一次开机的换序对照](assets/open-timing.csv)。`243aab78` 是从同一份代码仅取消软件库引用的对照程序，`dd3cb4ef` 是保留引用的正式构建。按 ABBA 依次启用，先打开系统页预热，每次关窗等 6 秒后再开，每个进程重开 3 次。计时程序已在普通用户会话内，调用 `ailunia msg` 的同时抓取 (350,120) 起的 260×220 区域，任一通道平均绝对变化超过 8 记为首次可见。每次检查库是否仍在映射，并在画面稳定后复核标题。
+
+| 每组 6 次 | 回复中位数 | 首次可见中位数 | 首次可见范围 |
+| --- | ---: | ---: | ---: |
+| 默认卸载 | 17.39 ms | 107.12 ms | 107.09–113.35 ms |
+| 保留软件库引用 | 17.43 ms | 107.93 ms | 107.52–108.98 ms |
+
+两组首次可见的中位数相差 0.82 ms（按原始值算为 0.8155 ms）。测量包含截图工具与调度开销。没有复现先前回复计时的十几毫秒差距，也不能据此断言两个版本完全等速。
+
 ### 在原机复测
 
 在空闲桌面使用自己账户执行，PID 选正在运行的 shell。保持输出、壁纸、音频服务和插件相同。脚本每秒读取一次进程统计，默认 75 次。它不启动第二个桌面，也不导出配置或截图。
@@ -103,7 +144,7 @@ python3 tools/idle-sample.py "$(pgrep -xo ailunia)" > idle.csv
 ailuniactl plugins stats
 ```
 
-[采样脚本](../tools/idle-sample.py) 只输出计数和时间。按设备与 client ID 去重后合计 [DRM 驻留量](https://docs.kernel.org/gpu/drm-usage-stats.html)。驱动不提供该字段时留空。多个独立客户端可能共享缓冲区，合计值不能当作物理显存，也不能与 RSS 相加。Intel 笔记本的显存、主题和私有插件仍待原机确认。
+[采样脚本](../tools/idle-sample.py) 只输出计数和时间。按设备与 client ID 去重后合计 [DRM 驻留量](https://docs.kernel.org/gpu/drm-usage-stats.html)。驱动不提供该字段时留空。多个独立客户端可能共享缓冲区，合计值不能当作物理显存，也不能与 RSS 相加。更新后 70 分钟及原机私有插件的分项数据仍待实测。
 
 内存和交互响应 CSV 中 `program` 为 SHA-256 前缀或 Calico 版本。内存列按 KiB 记录，`vm_kib` 为 `plugins stats` 的分配量，空值表示未取样。`sample` 按阶段从 0 计数。响应表 `ipc-0/1` 与 `visible-0/1` 表示每对的先后顺序，`ff36779a` 是轻量客户端，`visible` 第 0 轮为单独预热。`allocator`、`audio`、`heap`、`bucket`、`sized` 和 `small-mmap` 是开发过程的单项对照。另一个 `luau-latency.csv` 记录各对探针在 SDK 内的顺序、微秒耗时和 KiB 分配量。
 
