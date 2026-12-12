@@ -62,7 +62,8 @@ namespace i18n {
     if (key.empty()) {
       return {};
     }
-    auto raw = Service::instance().lookup(key);
+    const auto catalog = Service::instance().catalog();
+    const auto raw = catalog->lookup(key);
     if (raw.empty()) {
       return std::format("!!{}!!", key);
     }
