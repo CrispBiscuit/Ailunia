@@ -1,9 +1,11 @@
 #include "dbus/system_bus.h"
 #include "dbus/upower/upower_service.h"
 #include "i18n/i18n_service.h"
+#include "render/render_target.h"
 #include "shell/control_center/tabs/power_tab.h"
 #include "tests/test_check.h"
 #include "ui/controls/label.h"
+#include "ui/controls/scroll_view.h"
 #include "ui/controls/toggle.h"
 
 #include <chrono>
@@ -300,6 +302,10 @@ namespace {
 
 class PowerTabTestAccess {
 public:
+  static bool empty(const PowerTab& tab) {
+    TEST_CHECK(tab.m_cardsScroll->visible() != tab.m_emptyState->visible());
+    return tab.m_emptyState->visible();
+  }
   static void rebuild(PowerTab& tab) { tab.rebuildChargeLimits(); }
   static std::size_t rowCount(const PowerTab& tab) { return tab.m_chargeLimitRows.size(); }
   static bool nameVisible(const PowerTab& tab, std::size_t index) {
@@ -340,6 +346,26 @@ public:
 int main() {
   i18n::Service::instance().init("en");
   FakeUPower fake;
+  ScaledRenderer renderer;
+  {
+    // A running UPower service may have no data until a peripheral appears.
+    SystemBus emptyBus;
+    UPowerService service(emptyBus);
+    PowerTab tab(&service, nullptr);
+    auto root = tab.create();
+    tab.update(renderer);
+    TEST_CHECK(PowerTabTestAccess::empty(tab));
+
+    auto& peripheral = fake.addBattery("EXTERNAL", "Wireless Mouse", true, false);
+    drainUntil(emptyBus, [&] { return findBattery(service, peripheral.path) != nullptr; });
+    tab.update(renderer);
+    TEST_CHECK(!PowerTabTestAccess::empty(tab));
+    fake.removeBattery(peripheral);
+    drainUntil(emptyBus, [&] { return findBattery(service, peripheral.path) == nullptr; });
+    tab.update(renderer);
+    TEST_CHECK(PowerTabTestAccess::empty(tab));
+    tab.onClose();
+  }
   auto& bat0 = fake.addBattery("BAT0", "Primary Battery");
   auto& bat1 = fake.addBattery("BAT1", "Secondary Battery");
   auto& mouse = fake.addBattery("MOUSE0", "Wireless Mouse", false, false);
@@ -387,7 +413,8 @@ int main() {
 
     PowerTab tab(&service, nullptr);
     auto root = tab.create();
-    PowerTabTestAccess::rebuild(tab);
+    tab.update(renderer);
+    TEST_CHECK(!PowerTabTestAccess::empty(tab));
     TEST_CHECK(PowerTabTestAccess::rowCount(tab) == 2);
     TEST_CHECK(PowerTabTestAccess::nameVisible(tab, 0));
     TEST_CHECK(PowerTabTestAccess::nameVisible(tab, 1));
