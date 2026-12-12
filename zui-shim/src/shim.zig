@@ -184,7 +184,26 @@ const Handle = struct {
     canvas: *zui.Canvas,
     display: *anyopaque,
     size: zui.Size,
-    last_drawn: bool = false,
+    background: Background = .{},
+};
+
+// The clear colour lives outside the retained scene. A skipped, unchanged
+// submit still has a valid previous frame. Pending uploads need another draw.
+const Background = struct {
+    presented: ?CColor = null,
+
+    fn needsDamage(self: Background, color: CColor) bool {
+        const previous = self.presented orelse return true;
+        return !std.meta.eql(previous, color);
+    }
+
+    fn update(self: *Background, color: CColor, drawn: bool, more: bool) void {
+        if (more) {
+            self.presented = null;
+        } else if (drawn) {
+            self.presented = color;
+        }
+    }
 };
 
 fn setStatus(out: ?*c_int, status: c_int) void {
@@ -432,7 +451,7 @@ pub export fn ailunia_zui_resize(self: ?*Handle, size: CSize) callconv(.c) c_int
         return Status.invalid_argument;
     }
     handle.size = toSize(size);
-    handle.last_drawn = false;
+    handle.background = .{};
     handle.canvas.resize(handle.size);
     handle.canvas.damage(.{
         .x = 0,
@@ -488,7 +507,7 @@ pub export fn ailunia_zui_submit(
     }
 
     scene.end();
-    if (!handle.last_drawn) {
+    if (handle.background.needsDamage(background)) {
         const scale = if (handle.size.scale > 0.0) handle.size.scale else 1.0;
         handle.canvas.damage(.{
             .x = 0,
@@ -502,7 +521,7 @@ pub export fn ailunia_zui_submit(
         .{ background.r, background.g, background.b, background.a },
     );
 
-    handle.last_drawn = frame.drawn;
+    handle.background.update(background, frame.drawn, frame.more);
     if (out_frame) |out| {
         out.* = .{
             .drawn = @intFromBool(frame.drawn),
@@ -607,6 +626,23 @@ pub export fn ailunia_zui_memory_info(self: ?*Handle, out_memory: ?*CMemory) cal
 
 pub export fn ailunia_zui_now_ns() callconv(.c) u64 {
     return nowNs();
+}
+
+test "a skipped frame retains the clear colour, while background changes and deferred uploads redraw" {
+    const red = CColor{ .r = 1, .g = 0, .b = 0, .a = 1 };
+    const green = CColor{ .r = 0, .g = 1, .b = 0, .a = 1 };
+    var background: Background = .{};
+    try std.testing.expect(background.needsDamage(red));
+    background.update(red, true, false);
+    background.update(red, false, false);
+    try std.testing.expect(!background.needsDamage(red));
+    try std.testing.expect(background.needsDamage(green));
+    background.update(green, false, false);
+    try std.testing.expect(background.needsDamage(green));
+    background.update(green, true, true);
+    try std.testing.expect(background.needsDamage(green));
+    background.update(green, true, false);
+    try std.testing.expect(!background.needsDamage(green));
 }
 
 test "C ABI sizes match the public header" {
