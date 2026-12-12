@@ -144,7 +144,7 @@ private:
   InputArea* m_pendingFocusArea = nullptr;
   ui::UiTreeReconciler m_reconciler;
   std::unique_ptr<ContextMenuPopup> m_contextMenuPopup;
-  std::optional<ui::UiTreeNode> m_tree;
+  ui::UiTree m_tree;
   bool m_treeDirty = false;
   bool m_wantsSecondTicks = false;
   bool m_needsFrameTick = false;

@@ -70,6 +70,7 @@ namespace scripting {
   }
 
   void PluginServiceHost::subscribeAndArm(Service& service) {
+    service.updateIntervalMs = Service::kDefaultUpdateIntervalMs;
     Service* svc = &service;
     std::weak_ptr<bool> alive = service.alive;
     service.subscription = service.runtime->subscribe([this, svc, alive](const ScriptResult& result) {
@@ -80,8 +81,9 @@ namespace scripting {
       if (result.modulePathsKnown) {
         svc->scriptWatcher.setModulePaths(result.modulePaths);
       }
-      if (result.patch.updateIntervalMs.has_value()) {
-        const int next = std::max(16, *result.patch.updateIntervalMs);
+      // A getSetting change can reload the VM without going through reloadService().
+      if (result.patch.updateIntervalMs.has_value() || result.callbackName == "load") {
+        const int next = std::max(16, result.patch.updateIntervalMs.value_or(Service::kDefaultUpdateIntervalMs));
         if (next != svc->updateIntervalMs) {
           svc->updateIntervalMs = next;
           armTimer(*svc);
@@ -286,7 +288,7 @@ namespace scripting {
     }
 
     service.updateTimer.stop();
-    service.updateIntervalMs = 1000;
+    service.updateIntervalMs = Service::kDefaultUpdateIntervalMs;
     service.runtime->reload(service.sourcePath.string(), std::move(code), {});
     armTimer(service);
     kLog.info("hot reload: reloaded service '{}'", service.entryId);

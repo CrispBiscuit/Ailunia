@@ -75,6 +75,35 @@ int main() {
   scripting::ScriptApiContext api;
 
   {
+    // A late host replays the same data. Replacing the worker's handlers
+    // and tree must not mutate a snapshot held by a different output.
+    scripting::ScriptRuntime runtime("test/tree:panel", {}, api, {});
+    ui::UiTree first, second;
+    const auto a = runtime.subscribe([&](scripting::ScriptResult result) {
+      if (result.patch.uiTree) first = result.patch.uiTree;
+    });
+    runtime.start(
+        "=tree",
+        "panel.render(ui.label({text = 'first'}))\n"
+        "function replace() panel.render(ui.label({text = 'next'})) end\n",
+        {}
+    );
+    TEST_CHECK(drainUntil([&] { return first != nullptr; }));
+    const auto original = first;
+    const auto b = runtime.subscribe([&](scripting::ScriptResult result) {
+      if (result.patch.uiTree) second = result.patch.uiTree;
+    });
+    TEST_CHECK(drainUntil([&] { return second != nullptr; }));
+    TEST_CHECK(second == original);
+    TEST_CHECK(runtime.enqueueCall("replace", {}));
+    TEST_CHECK(drainUntil([&] { return first != original && first == second; }));
+    TEST_CHECK(std::get<std::string>(original->props.at("text")) == "first");
+    TEST_CHECK(std::get<std::string>(second->props.at("text")) == "next");
+    runtime.unsubscribe(a);
+    runtime.unsubscribe(b);
+  }
+
+  {
     scripting::ScriptRuntime runtime("test/enable:service", {}, api, {});
     runtime.start(
         "=enable",
@@ -181,6 +210,70 @@ int main() {
         scripting::PluginStateStore::instance().get("test/reload", "exit_signal") == "0"
         && scripting::PluginStateStore::instance().get("test/reload", "exit_reason") == R"("reload")"
     );
+  }
+
+  {
+    // The store snapshots callbacks before dispatch. Replace the VM from
+    // the first watcher while a callback from the old VM is still in flight.
+    auto& store = scripting::PluginStateStore::instance();
+    constexpr std::uint64_t watcherToken = 0;
+    scripting::ScriptRuntime runtime("test/reload-watch:panel", {}, api, {});
+    const std::string script =
+        "noctalia.state.watch('input', function(value)\n"
+        "  noctalia.state.set('saw-' .. value, true)\n"
+        "end)\n";
+    store.watch("test/reload-watch", "input", watcherToken, [&](const std::string&) {
+      runtime.reload("=new-watch", script + "noctalia.state.set('ready-new', true)\n", {});
+      TEST_CHECK(waitForState("test/reload-watch", "ready-new"));
+    });
+    runtime.start("=old-watch", script + "noctalia.state.set('ready-old', true)\n", {});
+    TEST_CHECK(waitForState("test/reload-watch", "ready-old"));
+    store.set("test/reload-watch", "input", R"("old")");
+    store.removeWatchers(watcherToken);
+    store.set("test/reload-watch", "input", R"("fresh")");
+    TEST_CHECK(waitForState("test/reload-watch", "saw-fresh"));
+    TEST_CHECK(!store.get("test/reload-watch", "saw-old"));
+    runtime.stop();
+    store.set("test/reload-watch", "input", R"("stopped")");
+    TEST_CHECK(!store.get("test/reload-watch", "saw-stopped"));
+  }
+
+  {
+    // The old chunk has already published a long interval. Queue the reload
+    // synchronously inside its first update, before that update can publish
+    // another long interval. Neither may throttle the replacement VM.
+    auto& store = scripting::PluginStateStore::instance();
+    scripting::ScriptRuntime runtime("test/reload-interval:service", {}, api, {});
+    constexpr std::uint64_t watcherToken = 0; // Runtime tokens start at 1.
+    store.watch("test/reload-interval", "replace", watcherToken, [&runtime](const std::string&) {
+      runtime.reload(
+          "=default-interval",
+          "local ticks = 0\n"
+          "function update()\n"
+          "  ticks += 1\n"
+          "  noctalia.state.set('tick' .. tostring(ticks), true)\n"
+          "end\n",
+          {}
+      );
+    });
+    runtime.start(
+        "=long-interval",
+        "noctalia.setUpdateInterval(60000)\n"
+        "function update()\n"
+        "  noctalia.setUpdateInterval(60000)\n"
+        "  noctalia.state.set('replace', true)\n"
+        "end\n",
+        {}
+    );
+    TEST_CHECK(waitForState("test/reload-interval", "tick1"));
+    store.removeWatchers(watcherToken);
+    // The load calls update once and the first posted tick always gets
+    // through. Only the second posted tick exercises the interval check.
+    TEST_CHECK(drainUntil([&] {
+      if (store.get("test/reload-interval", "tick3")) return true;
+      TEST_CHECK(runtime.enqueueUpdate({}));
+      return false;
+    }));
   }
 
   {

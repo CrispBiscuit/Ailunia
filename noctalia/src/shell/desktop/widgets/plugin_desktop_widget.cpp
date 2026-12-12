@@ -102,7 +102,7 @@ void PluginDesktopWidget::doLayout(Renderer& renderer) {
   if (m_flex == nullptr) {
     return;
   }
-  if (m_tree.has_value()) {
+  if (m_tree) {
     m_reconciler.setScale(contentScale());
     m_reconciler.reconcile(*m_flex, *m_tree, renderer);
     m_treeDirty = false;
@@ -178,8 +178,7 @@ void PluginDesktopWidget::handleScriptResult(const scripting::ScriptResult& resu
     m_updateIntervalMs = std::max(16, *patch.updateIntervalMs);
     startUpdateTimer();
   }
-  if (patch.uiTree.has_value() && (!m_tree.has_value() || *patch.uiTree != *m_tree)) {
-    m_tree = *patch.uiTree;
+  if (ui::adoptTree(m_tree, patch.uiTree)) {
     m_treeDirty = true;
     requestLayout();
   }

@@ -239,7 +239,7 @@ void PluginLayer::buildScene() {
   m_sceneRoot->addChild(ui::column({.out = &m_flex, .align = FlexAlign::Stretch}));
 
   m_reconciler.reset();
-  m_treeDirty = m_tree.has_value();
+  m_treeDirty = m_tree != nullptr;
   m_reconciler.setCallbackSink([this](const ui::UiTreeReconciler::ControlCallback& callback) {
     if (m_runtime != nullptr) {
       (void)m_runtime->enqueueCallStrings(
@@ -283,7 +283,7 @@ void PluginLayer::layoutScene(Renderer& renderer) {
     return;
   }
   UiPhaseScope layoutPhase(UiPhase::Layout);
-  if (m_tree.has_value() && m_treeDirty) {
+  if (m_tree && m_treeDirty) {
     m_reconciler.setScale(contentScale());
     m_reconciler.reconcile(*m_flex, *m_tree, renderer);
   }
@@ -457,8 +457,7 @@ void PluginLayer::handleScriptResult(const scripting::ScriptResult& result) {
     m_updateIntervalMs = std::max(16, *patch.updateIntervalMs);
     startUpdateTimer();
   }
-  if (patch.uiTree.has_value() && (!m_tree.has_value() || *patch.uiTree != *m_tree)) {
-    m_tree = *patch.uiTree;
+  if (ui::adoptTree(m_tree, patch.uiTree)) {
     m_treeDirty = true;
     requestLayout();
   }

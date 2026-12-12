@@ -68,7 +68,8 @@ namespace scripting {
       ScriptRuntime::SubscriberId subscription = 0;
       PluginScriptWatcher scriptWatcher;
       Timer updateTimer;
-      int updateIntervalMs = 1000;
+      static constexpr int kDefaultUpdateIntervalMs = 1000;
+      int updateIntervalMs = kDefaultUpdateIntervalMs;
       ScriptSettings lastSeededSettings;
       std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 

@@ -121,7 +121,7 @@ namespace scripting {
       if (src.launcherResults.has_value()) {
         dest.launcherResults = src.launcherResults;
       }
-      if (src.uiTree.has_value()) {
+      if (src.uiTree) {
         dest.uiTree = src.uiTree;
       }
       if (src.wantsSecondTicks.has_value()) {
@@ -303,7 +303,8 @@ namespace scripting {
     TogglePanelCallback togglePanelCallback;
     SubscriberId nextSubscriberId = 1;
     std::uint64_t generation = 0;
-    std::chrono::milliseconds updateInterval{250};
+    static constexpr auto kDefaultUpdateInterval = std::chrono::milliseconds(250);
+    std::chrono::milliseconds updateInterval = kDefaultUpdateInterval;
     std::chrono::steady_clock::time_point lastUpdateAccepted;
     std::vector<std::chrono::steady_clock::time_point> timeoutHistory;
     std::vector<std::chrono::steady_clock::time_point> errorHistory;
@@ -579,6 +580,7 @@ namespace scripting {
           queue.clear();
           updateQueued = false;
           updateRunning = false;
+          updateInterval = kDefaultUpdateInterval;
           lastUpdateAccepted = {};
           replayState = {};
           replayStateReady = false;
@@ -685,9 +687,10 @@ namespace scripting {
       });
     }
 
-    void enqueueStateWatchResult(int callbackRef, std::string json) {
+    void enqueueStateWatchResult(std::uint64_t hostId, int callbackRef, std::string json) {
       ScriptEvent event;
       event.kind = ScriptEventKind::StateWatchResult;
+      event.hostId = hostId;
       event.callbackRef = callbackRef;
       event.stateJson = std::move(json);
       event.budget = kCallBudget;
@@ -888,7 +891,7 @@ namespace scripting {
       }
 
       if (event.kind == ScriptEventKind::StateWatchResult) {
-        if (!host->hasStateWatchCallback(event.callbackRef)) {
+        if (event.hostId != host->hostId() || !host->hasStateWatchCallback(event.callbackRef)) {
           return std::nullopt;
         }
         bindingContext.beginCall(event.snapshot);
@@ -1025,10 +1028,13 @@ namespace scripting {
       std::weak_ptr<State> weak = shared_from_this();
       const std::string pluginId = runtimeName.substr(0, runtimeName.find(':'));
       const std::uint64_t token = stateToken;
-      host->setStateWatchHandler([weak, pluginId, token](const std::string& key, int callbackRef) {
-        PluginStateStore::instance().watch(pluginId, key, token, [weak, callbackRef](const std::string& json) {
+      // A store notification may already have copied the callback when we
+      // remove watchers on reload. A Lua reference is local to this host.
+      const auto watchHost = host->hostId();
+      host->setStateWatchHandler([weak, pluginId, token, watchHost](const std::string& key, int callbackRef) {
+        PluginStateStore::instance().watch(pluginId, key, token, [weak, watchHost, callbackRef](const std::string& json) {
           if (auto state = weak.lock()) {
-            state->enqueueStateWatchResult(callbackRef, json);
+            state->enqueueStateWatchResult(watchHost, callbackRef, json);
           }
         });
       });
@@ -1097,16 +1103,10 @@ namespace scripting {
       // the dependencies of the previous revision.
       result.modulePathsKnown = true;
 
-      if (ok) {
-        ScriptEvent updateEvent = event;
-        updateEvent.kind = ScriptEventKind::Update;
-        updateEvent.functionName = "update";
-        updateEvent.budget = kCallBudget;
-        if (host->hasGlobal("update")) {
-          bindingContext.beginCall(event.snapshot);
-          ok = host->callGlobalWithBudget("update", kCallBudget);
-          mergeResult(result, collectResult(updateEvent, "update", ok));
-        }
+      if (ok && host->hasGlobal("update")) {
+        bindingContext.beginCall(event.snapshot);
+        ok = host->callGlobalWithBudget("update", kCallBudget);
+        mergeResult(result, collectResult(event, "update", ok));
       }
 
       result.hasOnIpc = host != nullptr && host->hasGlobal("onIpc");
@@ -1167,9 +1167,11 @@ namespace scripting {
       result.callbackName = std::string(callbackName);
       result.ok = ok;
       result.timedOut = host != nullptr && host->lastCallTimedOut();
-      result.patch = bindingContext.patch;
-      result.sideEffects = bindingContext.sideEffects;
-      result.contextMenuRequest = bindingContext.contextMenuRequest;
+      // The next call starts with an empty patch. Do not pin a second copy
+      // of this callback's results in an otherwise idle VM.
+      result.patch = std::move(bindingContext.patch);
+      result.sideEffects = std::move(bindingContext.sideEffects);
+      result.contextMenuRequest = std::move(bindingContext.contextMenuRequest);
       result.hasOnIpcKnown = false;
       if (!ok) {
         // The VM's own message names the failing chunk and line, which for a bad
@@ -1192,7 +1194,10 @@ namespace scripting {
 
       if (result.patch.updateIntervalMs.has_value()) {
         std::scoped_lock lock(mutex);
-        updateInterval = std::chrono::milliseconds(*result.patch.updateIntervalMs);
+        // A reload can be queued while a callback from the previous VM is still running.
+        if (result.generation == generation) {
+          updateInterval = std::chrono::milliseconds(*result.patch.updateIntervalMs);
+        }
       }
 
       updateHealth(result);

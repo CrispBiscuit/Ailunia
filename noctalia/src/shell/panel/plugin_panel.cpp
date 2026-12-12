@@ -281,6 +281,10 @@ void PluginPanel::onClose() {
   // active drag and detach the overlay while the tree is still alive so the
   // controller never holds a dangling overlay root between close and reopen.
   m_reconciler.setDragDropOverlayRoot(nullptr);
+  // The scene and its control slots are disposable. The script, IPC endpoint
+  // and latest immutable tree stay alive for the next open.
+  m_reconciler.reset();
+  m_pendingFocusArea = nullptr;
   if (m_runtime != nullptr) {
     (void)m_runtime->enqueueCall("onClose", makeScriptSnapshot());
   }
@@ -312,7 +316,7 @@ void PluginPanel::doLayout(Renderer& renderer, float width, float height) {
   if (m_flex == nullptr || m_contentFlex == nullptr) {
     return;
   }
-  if (m_tree.has_value()) {
+  if (m_tree) {
     m_reconciler.setScale(contentScale());
     m_reconciler.reconcile(*m_contentFlex, *m_tree, renderer);
     m_treeDirty = false;
@@ -400,8 +404,7 @@ void PluginPanel::handleScriptResult(scripting::ScriptResult result) {
     PanelManager::instance().closePanelById(m_entryId);
     return;
   }
-  if (patch.uiTree.has_value() && (!m_tree.has_value() || *patch.uiTree != *m_tree)) {
-    m_tree = *patch.uiTree;
+  if (ui::adoptTree(m_tree, patch.uiTree)) {
     m_treeDirty = true;
     PanelManager::instance().refreshPanel(m_entryId);
   }
@@ -562,6 +565,7 @@ void PluginPanel::reloadScript() {
   // Tick opt-in resets to default; the reloaded script re-declares it. The
   // current tree stays visible until the new render() lands.
   m_wantsSecondTicks = false;
+  m_needsFrameTick = false;
   m_hasOnIpc = false;
   m_hasOnIpcKnown = false;
 
