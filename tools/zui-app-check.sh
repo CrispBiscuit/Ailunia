@@ -197,6 +197,14 @@ fi
 plugins_enabled='["local/liuguang"]'
 desktop_widgets_enabled=false
 case "${AILUNIA_SURFACE:-}" in
+  control-center-reopen)
+    # Make the panel the only zui surface. Removing [bar.main] entirely
+    # would let the shell create a default bar and keep its atlas alive.
+    plugins_enabled='[]'
+    sed -i '/^\[wallpaper\]$/,/^\[wallpaper.default\]$/s/^enabled = true$/enabled = false/
+            /^\[bar.main\]$/a enabled = false' "$config_home/noctalia/config.toml"
+    printf '\n[dock]\nenabled = false\n\n[hot_corners]\nenabled = false\n' >>"$config_home/noctalia/config.toml"
+    ;;
   plugin-panel)
     plugins_enabled='["local/liuguang", "local/ailunia-fixture"]'
     ;;
@@ -361,6 +369,17 @@ case "${AILUNIA_SURFACE:-}" in
     ipc panel-open control-center system
     sleep 2
     ;;
+  control-center-reopen)
+    ipc panel-open control-center system
+    sleep 2
+    mkdir -p "$run/cache"
+    grab "$run/cache/first.png"
+    ipc panel-close control-center
+    sleep 1.5
+    grab "$run/cache/closed.png"
+    ipc panel-open control-center system
+    sleep 2
+    ;;
   settings)
     ipc settings-open
     sleep 1
@@ -451,6 +470,9 @@ else
 fi
 if [ "${AILUNIA_SURFACE:-}" = screen-recorder-overlay ]; then
   python3 "$root/tools/check-recorder-frame.py" "$run/pre-record.png" "$run/shot.png" "${AILUNIA_SCALE:-1}"
+fi
+if [ "${AILUNIA_SURFACE:-}" = control-center-reopen ]; then
+  python3 "$root/tools/check-reopened-panel.py" "$run/cache/first.png" "$run/cache/closed.png" "$run/shot.png"
 fi
 
 if [[ ${AILUNIA_WALLPAPER_BENCH:-0} == 1 || ${AILUNIA_WALLPAPER_BENCH:-0} == edges ]]; then
