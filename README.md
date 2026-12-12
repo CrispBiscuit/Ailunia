@@ -80,5 +80,5 @@ zui 版 Noctalia：用 **zui (Zig/Vulkan)** 替换 noctalia 的 **GLES + Cairo/P
 [`HANDOVER.md`](HANDOVER.md)。
 
 从该快照继续核对的锁屏基线、纹理回归及本机验收范围见 [续接记录](HANDOFF.md)。
-控制中心日历底板的修复前后截图、CachyOS 下的点击与滚轮实测、其余界面的回归结果见[桌面体验审查](docs/15-ux-audit.md)。
-同机对照的空闲、日历打开及关闭后的 PSS/RSS 和下一步可测的内存开销见[内存实测](docs/16-memory.md)。
+日历底板、进度环崩溃、加载动画、卡片阴影和分数缩放的复现与回归结果见[桌面体验审查](docs/15-ux-audit.md)。
+空闲、日历开关及连续更换 18 张壁纸后的 PSS / RSS、可复现的测试命令与逐次采样见[内存实测](docs/16-memory.md)。
