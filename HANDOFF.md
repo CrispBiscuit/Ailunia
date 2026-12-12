@@ -1,27 +1,22 @@
 # Ailunia 续接 · 2026-12-12
 
-本轮分支 `followup/zui-cache-and-controls` 基于 `master@b8d75c5`。[PR #1](https://github.com/lovesion/Ailunia/pull/1) 已恢复锁屏基线并修正跨管理器纹理键。[PR #2](https://github.com/lovesion/Ailunia/pull/2) 含日历底板、原生农历、首轮内存优化与分数缩放修复，维护者复测后已批准合并。[原交接](HANDOVER.md) 是历史快照。当前证据以[桌面体验审查](docs/15-ux-audit.md)和[内存实测](docs/16-memory.md)为准。
+[PR #3](https://github.com/lovesion/Ailunia/pull/3) 从 `CrispBiscuit:followup/zui-cache-and-controls` 指向 `lovesion:master@b8d75c5`。[上轮交接](https://github.com/CrispBiscuit/Ailunia/blob/2f14cbd8f18786358d7b60cb852c374d20e621b3/HANDOFF.md) 保留 PR #1、#2、#3 首批和回滚线索。[HANDOVER.md](HANDOVER.md) 是历史快照。
 
-## Windows 与 Linux 路径
+## 路径与复验
 
-- 源码 `D:\Github\Ailunia`。WSL 的 Ubuntu-Codex 内用 `bash scratch/handoff/arch.sh run` 启动隔离的 Arch SDK，`/src` 对应源码快照，`/work/build` 是启用测试的 Release 构建。增量脚本与测试介质在 `scratch/handoff/review3/`，上一轮在 `scratch/handoff/vm-followup/`。
-- `E:\VMs\Ailunia-CachyOS` 有独立 UEFI VHDX，7.3.7-2-cachyos、umbriel 1.0.0、KVM、6 vCPU、8 GiB。按其 README 从独占锁入口启动。测试时离线，普通用户运行 Wayland，临时授权软件图形所需的 `/dev/udmabuf`，退出时撤回。本轮用临时目录，无需替换原安装。恢复基线用 `vm-followup/viewport-release.tar.gz`（程序 SHA-256 前缀 `c60830d1`），或从合并前的 master 构建。
+- Windows 源码 `D:\Github\Ailunia`。WSL 的 Ubuntu-Codex 中执行 `bash scratch/handoff/arch.sh run` 进入隔离 Arch SDK。源码快照 `/src`，Release 构建 `/work/build`。当前脚本放在 `scratch/handoff/idle4/`，前一版在 `review3/`。不直接改 SDK 内源码。
+- 内存对照 `ac85f71`（构建树 `3a6169e7`，安装树 `c5a1a283`）。宽图接缝修复 `b826b11`（构建树 `ef9d6392`，安装树 `901bd5fa`），客户端 `ff36779a`。本地 `idle4/ailunia-b826b11-linux-x86_64.tar.gz` 与同名 `.sha256`，含 `usr/local` 安装树和资源，仍需匹配 Linux 依赖。用 `meson compile -C /work/build ailunia ailuniactl noctalia-pam-helper`，`meson test -C /work/build --no-rebuild`，以及 [zui 测试](zui-shim/README.md)。
+- E 盘 `E:\VMs\Ailunia-CachyOS` 独立 UEFI VHDX，7.3.7-2-cachyos，KVM 6 vCPU、8 GiB。离线启动，普通账号运行 headless umbriel。沿该机 README 的独占入口执行，脚本 `idle4/vm.py` 使用临时目录和测试介质，不替换原安装。复测上一版可用 `review3/after.tar.gz` 的 `f69f8247`，回退至上游见上轮交接。
 
-## 本轮证据
+## 证据索引
 
-以下目录位于虚拟机目录下的 `evidence/20261212T`，后缀按 UTC。完整图片与日志仅保存在本机。
+完整日志在上述虚拟机目录的 `evidence/20261212T` 下，后缀为 UTC。工程结果和复现步骤见[桌面核查](docs/15-ux-audit.md)及[内存与响应](docs/16-memory.md)。
 
-- `021641Z-initial`、`022250Z-controls` 保存进度环崩溃、截图脚本漏报与修复后双后端截图。`023902Z-frames` 保存 1.25× Wayland 提交、清屏色与图片着色。阴影前后为 `025005Z-shadows`、`025723Z-shadowtest`。
-- `024423Z-paired` 与 `025048Z-reverse` 按相反顺序测上游与修复版。`024111Z-paired` 因计时脚本错误提前结束，排除。CPU 图片副本探针在 `review3/tintprobe.cpp` 与 `review3/tintbench.py`。
-- `025815Z-unit` 的程序为 `ffa54597`，215 项 Meson 全过。可复验 `meson test -C /work/build --no-rebuild zui_commands zui_texture_keys ui_tree_reconciler`，设置 `NOCTALIA_APP_ASSETS_DIR=/src/noctalia/assets` 与 `NOCTALIA_LIBRARY_ASSETS_DIR=/src/noctalia/lib/assets`。Zig 在 `zui-shim` 下执行 `zig build test --release=fast`，缓存和输出指向可写目录。
-- `025933Z-thp` 对比同程序三次启动。`030914Z-release-ab` 与 `031504Z-release-ba` 对比上游和 `6a9fbf5`（`65ff048c`，本地 `review3/release-memory.tar.gz`）。`032026Z-ship` 用 `c99bea4`（`f69f8247`，本地 `review3/after.tar.gz`）复测单图回退后的程序。包内只有主程序与 PAM 辅助程序，运行时另需对应的资产和依赖。两次针对性回归分别核对 CLI 及图层重新上传。表格生成入口为 `review3/metrics.py`。
+- `052850Z-issue-base`、`053224Z-issue-panel`、`054009Z-curve`、`063914Z-issue-release` 对照 #4。壁纸释放与边缘用 `055645Z-suspend`、`060355Z-retain`、`061738Z-edge`、`062346Z-edge-gate`。图形和实际插件用 `064034Z-suite`。
+- `065248Z-unit` 首轮 216/219。`070129Z-target` 仅重测三项，通过 3/3。修正模拟电池在属性回调内注销、错误比较旧地址、命令测试相对路径。主程序与客户端哈希相同，汇总用 `idle4/check-tests.py`。
+- `050313Z-steady` 同机 Calico，`051555Z-allocator-pair` 分配器，`055322Z-sound-run` 音效，`060124Z-led` 键盘，`061241Z-longitudinal`、`062114Z-recovery` 断线，`062500Z-plug-gc`、`063317Z-plug-small` 插件与大页，`063028Z-client` 客户端。安装树五插件与可见响应为 `065528Z-bundle`，`065418Z-bundle` 的账号不匹配，已排除。汇总脚本 `idle4/metrics.py`。
+- 旧版与候选交换顺序用 `070211Z-pair-ab`、`070734Z-pair-ba`。带时钟 `071333Z-real-clock`。系统页模拟网络计数与固定曲线 `071640Z-graph-flow`、`072630Z-tile-verify`。`072120Z-page-check` 中停用插件后匿名大页涨至 18 MiB，排除 12 KiB 的全局阈值。
 
-- `032026Z-ship` 还保存截图和插件结果。`033425Z-recorder-path` 校验录屏脚本修复后的默认、无效与显式路径，并复测本地图层。以[逐项结果](docs/assets/zui-render-checks.csv)为准。
+## 未决
 
-## 交付与剩余验收
-
-已从 `CrispBiscuit:followup/zui-cache-and-controls` 提交 [PR #3](https://github.com/lovesion/Ailunia/pull/3)。后续先检查评审意见，按反馈更新同一分支。测试传输包和客体临时工作目录已清理，证据与程序包保留。
-
-原机仍需实际主题、顶栏、日历、两个私有插件 `local/ai-usagebar-rotate` 和 `local/liuguang`，以及 Intel i915 GEM 曲线。软件 Vulkan 的 PSS 不能代替显存。官方录屏插件 1.6.1 的下侧遮罩修正仅留本地 `vm-followup/recorder-flex.patch`，未向插件仓库提交。
-
-[此前虚拟机回滚与证据索引](https://github.com/lovesion/Ailunia/blob/b8d75c52ff0e8dab3e62ce3f7a8021c5044715d6/HANDOFF.md)保留旧版归档、农历、截图与插件测试路径。
+[维护者的 #4 补图](https://github.com/lovesion/Ailunia/issues/4#issuecomment-7647006213)对应内置系统曲线变色块。跟进 PR 与 `072817Z-luapage-pair` 的五插件对照。原机主题、Intel DRM、私有 `local/ai-usagebar-rotate` 与 `local/liuguang` 未验证。屏幕录制插件补丁只留 `scratch/handoff/vm-followup/recorder-flex.patch`，不投其他仓库。

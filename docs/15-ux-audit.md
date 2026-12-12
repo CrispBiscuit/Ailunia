@@ -1,6 +1,67 @@
-# CachyOS 桌面体验核查 · 2026-12-11
+# CachyOS 桌面体验核查
 
-## 日历页的底板
+## 2026-12-12 · 第三方日历和系统页
+
+[Issue #4](https://github.com/lovesion/Ailunia/issues/4) 报告了贴栏插件面板缺底色和系统监视器图标异常。以下是离线 CachyOS、umbriel、2560×1600、1.25× 的复现。左列来自 `master@b8d75c5`（程序 SHA-256 前缀 `c60830d1`），右列是相同位置的修复版裁片（日历 `3a6169e7`，系统页 `ef9d6392`）。原始截图基线未修改。
+
+| 旧版 | 修复后 |
+| --- | --- |
+| ![透明顶栏让日历文字直接落在亮壁纸上](assets/issue4-lunar-before.png) | ![顶栏透明时日历保留实心面板底色](assets/issue4-lunar-after.png) |
+| ![系统页把三个序列画成绿黑色块](assets/issue4-chart-before.png) | ![系统页显示 CPU、温度、内存和网络曲线](assets/issue4-chart-after.png) |
+
+- **日历底板**　挂在顶栏的 `cwhirly/lunar-calendar:panel` 1.1.1 继承了顶栏的不透明度。将顶栏不透明度设为 0，zui 和 GLES 都出现问题。现在 [PanelManager](../noctalia/src/shell/panel/panel_manager.cpp) 对控制中心和第三方插件面板使用用户设定的面板透明度，打开与重载走同一条路径。实心模式下，面板空白区（物理像素 x=1080…1479，y=748…779）两种后端均为 RGB (21,22,46)，与不透明顶栏对照一致。玻璃模式仍能透出背景。
+- **系统曲线**　原来的 zui 路径直接拉伸一行按通道编码的样本。现在 [GraphNode](../noctalia/src/shell/render/graph_node.cpp) 把 GLES 使用的 Hermite 插值换算为三次贝塞尔曲线，平移滚动时保留裁剪。实测曲线能随时间更新，关闭后再打开仍正常。图中的 CPU 负载和时间属于各自会话。
+- **图标**　单色图标按覆盖率复用字形图集，原位更新会更换缓存条目。[命令回归](../noctalia/tests/zui_commands_test.cpp) 覆盖变色、修改遮罩、图层重放和多条曲线。[维护者补图](https://github.com/lovesion/Ailunia/issues/4#issuecomment-7647006213)明确显示 CPU 与网络为绿色竖条，内存为红色块，数值旁图标可见。这与上面的系统曲线故障吻合，未从该图发现另一处独立的小图标缺失。
+
+离线环境没有实际网络流量。为核对双线，在单独的测试程序 `972ab740` 中仅将网络字节计数替换成两组周期性样本。系统页使用实际采样、历史队列和布局，滚动后关闭再打开，仍可看到两个不同的峰。模拟计数没有编入交付版本。
+
+![系统页重新打开后的模拟上下行曲线](assets/issue4-network-sample.png)
+
+另用[固定双序列](../tests/fixtures/plugins/graph-review/panel.luau)对照两种后端。取物理像素 (803,108) 起的 945×130 区域，按列取各颜色像素的纵坐标中位数。青色在两端同时检出 945 列，紫色因交叉覆盖同时检出 908 列。中心偏差中位数均为 0，最大分别为 0.5 和 1 像素。分段填充的左右两侧补透明采样边，描边接点使用圆头。局部 x=883、y=86…117 与左右各隔 2 列均值的单通道平均绝对差由 3.47 降至 0.92 级，仍有细微抗锯齿差异。
+
+![固定双序列横跨 zui 路径分段](assets/issue4-graph-zui.png)
+
+### 复现
+
+从仓库根目录运行。需要已经安装的对应插件，`LUNAR` 指向其含 `plugin.toml` 的目录。脚本创建自己的 headless 会话，可切换 `AILUNIA_RENDERER=gles` 做对照。
+
+```bash
+export NOCTALIA_BIN="$PWD/noctalia/build/ailunia" AILUNIA_RENDERER=zui
+export AILUNIA_SCALE=1.25 AILUNIA_OUTPUT_MODE=2560x1600@60
+export AILUNIA_BAR_OPACITY=0.0 AILUNIA_PANEL_TRANSPARENCY=solid
+export LUNAR="$HOME/.local/state/noctalia/plugins/materialized/community/lunar-calendar"
+AILUNIA_SURFACE=plugin-custom AILUNIA_PLUGIN_PATH="$LUNAR" \
+  AILUNIA_PLUGIN_ID=cwhirly/lunar-calendar AILUNIA_PLUGIN_PANEL=cwhirly/lunar-calendar:panel \
+  AILUNIA_BAR_END='["cpu","temp","ram","network_rx","network_tx","cwhirly/lunar-calendar:calendar"]' \
+  AILUNIA_RUN_DIR=/tmp/opencode/issue4-lunar bash tools/zui-app-check.sh
+AILUNIA_SURFACE=control-center-system AILUNIA_RUN_DIR=/tmp/opencode/issue4-system \
+  bash tools/zui-app-check.sh
+AILUNIA_SURFACE=plugin-custom AILUNIA_PLUGIN_PATH="$PWD/tests/fixtures/plugins/graph-review" \
+  AILUNIA_PLUGIN_ID=local/graph-review AILUNIA_PLUGIN_PANEL=local/graph-review:panel \
+  AILUNIA_RUN_DIR=/tmp/opencode/issue4-graph bash tools/zui-app-check.sh
+```
+
+### 放大壁纸的右边缘
+
+在相同输出条件下，1537×997 的图像经过逐级减半后是 769×499。旧图集将它存放在更大的方形槽内，放大采样会混入槽的未用区域。变更前序图片，右边两列的 3060 个像素均发生变化（去掉顶部 70 行）。现在放大壁纸使用独立、按实际尺寸分配的纹理，缩小预览仍使用原来的多级纹理。更换前序图片后相同区域差异为 0 像素。
+
+沿用上面的输出参数，运行 `AILUNIA_WALLPAPER_BENCH=edges AILUNIA_RUN_DIR=/tmp/opencode/issue4-edges bash tools/zui-app-check.sh`。独立的纯色基准检查顶栏下的所有像素，允许每通道最多 1 级舍入误差，并要求空闲前后及恢复原图完全相同。旧实现的浅色图最大误差 87，修复后通过。另用固定随机图和独立双线性缩放复核，最右两列最大误差由 86 降到 1。
+
+### 整合构建回归
+
+使用同一份 `3a6169e7` 和仓库既有阈值，比较两套各 20 个场景。[逐项结果](assets/idle-render-checks.csv) 中 `exit=0` 表示通过，失败且未进入像素比较的项保留空值。
+
+| 检查 | 官方录屏插件 1.6.1 | 只替换本地录屏副本后 |
+| --- | --- | --- |
+| 历史截图 | 19/20 | 20/20，录屏平均误差 0.002% |
+| zui 对照 GLES | 19/20 | 20/20，录屏平均误差 0.222% |
+| 插件入口 | 27/28，零跳过 | 单独的录屏图层通过上述两项画面检查 |
+
+官方版选区下方仍保留了 100% 的原始亮度。局部补丁只在客体的临时插件目录生效，未提交到任何仓库。历史截图组与双后端组各保留 98、80 份日志，未匹配到致命退出、zui 提交失败或图片上传失败。另在 520×238 区域核对进度环，两后端的差异像素占 1.17%，加载动画的 28×28 区域前后两帧有 176 个像素变化。
+
+在同一 CachyOS 客体运行 Meson，首轮 216/219。修正模拟电池在属性回调内注销、控件地址复用误判和命令测试相对路径后，仅重跑这三项，3/3 通过。两批的主程序和客户端哈希一致，合计 219 项通过。随后宽图采样边改动在 `ef9d6392` 复核了 `zui_commands`、5 项 Zig 测试、内置系统页及上面的固定双序列。
+
+## 2026-12-11 · 日历页的底板
 
 在深色主题下，控制中心的标题、侧栏与日历卡片应坐落在同一块面板底板上。维护者公开的笔记本配置把顶栏不透明度设为 50%。旧实现让附着于顶栏的控制中心直接继承这个值。即使面板选了「实心」，亮壁纸仍会透过标题和卡片间隙。仓库原来的控制中心 parity 只裁首页开关行的 200 × 55 像素，覆盖不到日历问题。[笔记本配置快照](https://github.com/lovesion/umbriel-noctalia-dotfiles/blob/5174d2cb10c144ed287a76a2a72366e80eff6caf/config/noctalia/settings.toml#L25)
 

@@ -21,18 +21,23 @@ zig build smoke           # 构建 C 版矩形冒烟程序
 | `zig-out/include/ailunia_zui.h` | 公开头文件 |
 | `zig-out/bin/ailunia-zui-smoke` | M0 验收程序（C，真实 Wayland xdg-toplevel） |
 
-## ABI 约定（v1）
+## ABI 约定（v3）
 
 - 只跨 `extern "C"`；结构体全部是 POD，不含 C++/Zig 容器。
 - 一帧一次提交：C++ 侧把整帧写进 `ailunia_zui_command[]`，调用一次
   `ailunia_zui_submit()`；Zig 侧不回调 C++。
 - zui 拥有像素与 GPU 资源；C++ 只持有不透明 `ailunia_zui*`。
 - 颜色是直通（非预乘）RGBA，逻辑像素，原点左上。
-- 目前实现 `BOX`（实心/线性渐变/圆角/边框）、`PICTURE`、`GLYPHS`、
-  `PUSH`、`POP`；`SHADOW/PATH` 已预留，收到时返回
-  `AILUNIA_ZUI_ERROR_UNSUPPORTED`（仍会绘制已支持的部分）。
+- 支持 `BOX`、`PICTURE`、`GLYPHS`、`PUSH`、`POP`、`SHADOW`、`ERASE`、`ARC` 和 `PATH`。
+  `PATH` 复用 quad 数组，每段按起点、两个控制点、终点存 8 个浮点数。
+  每条路径最多 128 段。描边用 `edge` 与 `edge_width`，可选填充渐隐至
+  `rect.y`，填充的独立标签存入 `reserved`。
 - 图片走 `ailunia_zui_picture()` 上传预乘 RGBA8，`PICTURE` 命令只带 key；
   `ailunia_zui_picture_present()` 用于图集淘汰后重传。
+- `ailunia_zui_picture_exact()` 为放大的静态壁纸申请与上传图像匹配的单层纹理，
+  避免线性采样跨到图集的未用区域。只有壁纸目标启用 `ailunia_zui_set_idle_release()`。
+  渲染线程调用 `ailunia_zui_trim_idle()` 时跳过尚未完成的提交，保留共享图集和设备。
+  下次提交重建画布并全量重绘。C++ 的源图副本可供图集淘汰后重新上传。
 - 文本走 `ailunia_zui_glyph_page()` + `ailunia_zui_glyph_update()` 写入共享
   glyph page，`GLYPHS` 命令携带 `ailunia_zui_quad[]`（dest 逻辑坐标，source
   页内像素）；一帧的 quad 平铺数组通过 `ailunia_zui_submit()` 一次传入。
