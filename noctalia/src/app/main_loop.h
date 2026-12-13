@@ -15,7 +15,8 @@ public:
 
   MainLoop(WaylandConnection& wayland, Bar& bar, PollSourcesProvider sourcesProvider);
 
-  void run();
+  using IdleMaintenance = std::function<void(std::chrono::steady_clock::time_point)>;
+  void run(const IdleMaintenance& beforeReclaim = {});
 
 private:
   WaylandConnection& m_wayland;

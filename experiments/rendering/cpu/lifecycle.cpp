@@ -3,6 +3,7 @@
 // directory on a dedicated single headless output with grim and viewporter.
 // --failed-submit also checks whether a rejected replacement loses good pixels.
 // --stress adds a second resize before a single wl_buffer.release is dispatched.
+// --cold-pictures adds a 30-second idle interval to --stress.
 #include "ailunia_zui.h"
 #include "render/render_target.h"
 #include "shell/wayland/layer_surface.h"
@@ -410,7 +411,8 @@ namespace {
 
 int main(int argc, char** argv) {
   const std::string_view mode = argc == 2 ? argv[1] : "";
-  const bool stress = mode == "--stress";
+  const bool cold = mode == "--cold-pictures";
+  const bool stress = mode == "--stress" || cold;
   const bool reject = mode == "--failed-submit" || stress;
   TEST_CHECK(argc <= 2 && (mode.empty() || mode == "normal" || reject));
   WaylandConnection connection;
@@ -439,6 +441,24 @@ int main(int argc, char** argv) {
     ailunia_zui_picture_trim(left.handle, 0);
     const auto active = left.sample("active");
     TEST_CHECK(active.pictures == twoPictures && mappings() == active.images);
+    if (cold) {
+      Seat right(connection, false);
+      constexpr std::uint8_t pixel[]{0, 255, 0, 255};
+      TEST_CHECK(ailunia_zui_picture(right.handle, "unused", 1, 1, pixel) == AILUNIA_ZUI_OK);
+      right.arm();
+      right.paint(black, Drawn);
+      right.wait();
+      TEST_CHECK(ailunia_zui_picture(right.handle, "reserved", 1, 1, pixel) == AILUNIA_ZUI_OK);
+      ailunia_zui_trim_idle();
+      TEST_CHECK(left.sample("warm-pictures").pictures == twoPictures + 8);
+      std::this_thread::sleep_for(30100ms);
+      dispatch(display);
+      ailunia_zui_trim_idle();
+      TEST_CHECK(left.sample("cold-pictures").pictures == twoPictures + 4);
+      TEST_CHECK(ailunia_zui_picture_present(right.handle, "unused") == 0);
+      TEST_CHECK(ailunia_zui_picture_present(right.handle, "reserved") == 1);
+      Shot("cold-pictures").left();
+    }
     resizeAndClose(connection, left, stress);
     if (stress) {
       animatedBackground(connection);

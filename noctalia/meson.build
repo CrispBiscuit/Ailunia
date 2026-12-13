@@ -1320,7 +1320,7 @@ if build_tests
   ]
 
   if get_option('zui')
-    _ui_test_names += ['zui_texture_keys']
+    _ui_test_names += ['zui_texture_keys', 'async_texture_cache']
     zui_commands_test = executable('zui_commands_test',
       'tests/zui_commands_test.cpp',
       dependencies: [noctalia_core_dep, _test_identity_dep],
