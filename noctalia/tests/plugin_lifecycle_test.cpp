@@ -79,6 +79,45 @@ int main() {
   scripting::ScriptApiContext api;
 
   {
+    // Fill several pages on both sides of the size-class split, then
+    // collect and refill alternating slots while the other buffers stay live.
+    LuauHost host(api, "test/pages:panel");
+    auto* vm = host.state();
+    constexpr int count = 24;
+    for (std::size_t size : {504U, 520U, 1016U, 1024U}) {
+      lua_createtable(vm, count, 0);
+      const auto fill = [&](int i, int marker) {
+        auto* data = static_cast<unsigned char*>(lua_newbuffer(vm, size));
+        std::fill_n(data, size, static_cast<unsigned char>(marker));
+        lua_rawseti(vm, -2, i);
+      };
+      for (int i = 1; i <= count; ++i) fill(i, i);
+      for (int i = 2; i <= count; i += 2) {
+        lua_pushnil(vm);
+        lua_rawseti(vm, -2, i);
+      }
+      lua_gc(vm, LUA_GCCOLLECT, 0);
+      for (int i = 2; i <= count; i += 2) fill(i, i + count);
+      lua_gc(vm, LUA_GCCOLLECT, 0);
+      for (int i = 1; i <= count; ++i) {
+        lua_rawgeti(vm, -1, i);
+        std::size_t len = 0;
+        const auto* data = static_cast<const unsigned char*>(lua_tobuffer(vm, -1, &len));
+        TEST_CHECK(data != nullptr && len == size);
+        const int expected = i % 2 == 0 ? i + count : i;
+        TEST_CHECK(std::all_of(data, data + len, [expected](unsigned char v) { return v == expected; }));
+        lua_pop(vm, 1);
+      }
+      // System Luau may retain different pages. Check that all payloads
+      // leave the VM's live set regardless of its page layout.
+      const auto full = lua_totalbytes(vm, -1);
+      lua_pop(vm, 1);
+      lua_gc(vm, LUA_GCCOLLECT, 0);
+      TEST_CHECK(lua_totalbytes(vm, -1) + count * size <= full);
+    }
+  }
+
+  {
     LuauHost host(api, "test/paused:panel");
     host.collectAfterLoad();
     auto* vm = host.state();

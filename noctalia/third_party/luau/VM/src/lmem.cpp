@@ -143,10 +143,10 @@ const size_t kLargePageThreshold = 512; // larger pages are used for objects lar
 // allow external allocators to allocate them without wasting space due to rounding introduced by their heap meta data
 const size_t kExternalAllocatorMetaDataReduction = 24;
 
-// Ailunia runs one isolated VM per plugin entry. Most size classes have
-// only a few live objects per VM, so avoid reserving a 16/32 KiB slab for each.
-const size_t kSmallPageSize = 4 * 1024 - kExternalAllocatorMetaDataReduction;
-const size_t kLargePageSize = 8 * 1024 - kExternalAllocatorMetaDataReduction;
+// Each isolated plugin VM has its own sparsely occupied size classes.
+// Keep room for at least three blocks even in the largest class of each tier.
+const size_t kSmallPageSize = 2 * 1024 - kExternalAllocatorMetaDataReduction;
+const size_t kLargePageSize = 4 * 1024 - kExternalAllocatorMetaDataReduction;
 
 const size_t kBlockHeader = sizeof(double) > sizeof(void*) ? sizeof(double) : sizeof(void*); // suitable for aligning double & void* on all platforms
 const size_t kGCOLinkOffset = (sizeof(GCheader) + sizeof(void*) - 1) & ~(sizeof(void*) - 1); // GCO pages contain freelist links after the GC header
@@ -234,6 +234,8 @@ struct lua_Page
 };
 
 static_assert(offsetof(lua_Page, data) % 16 == 0, "data must be 16 byte aligned to provide properly aligned allocation of userdata objects");
+static_assert(kSmallPageSize >= offsetof(lua_Page, data) + 3 * (kLargePageThreshold + kBlockHeader));
+static_assert(kLargePageSize >= offsetof(lua_Page, data) + 3 * (kMaxSmallSize + kBlockHeader));
 
 l_noret luaM_toobig(lua_State* L)
 {
@@ -326,9 +328,13 @@ template<AllocationPath path, int type, bool nothrow>
 LUAU_NOINLINE static lua_Page* newclasspage(lua_State* L, lua_Page** freepageset, lua_Page** pageset, uint8_t sizeClass, bool storeMetadata)
 {
     int sizeOfClass = kSizeClassConfig.sizeOfClass[sizeClass];
-    int pageSize = sizeOfClass > int(kLargePageThreshold) ? kLargePageSize : kSmallPageSize;
+    int pageLimit = sizeOfClass > int(kLargePageThreshold) ? kLargePageSize : kSmallPageSize;
     int blockSize = sizeOfClass + (storeMetadata ? kBlockHeader : 0);
-    int blockCount = (pageSize - offsetof(lua_Page, data)) / blockSize;
+    int blockCount = (pageLimit - offsetof(lua_Page, data)) / blockSize;
+
+    // A short page can waste almost a full block at the end. Request just
+    // the header and whole blocks, especially for densely used large classes.
+    int pageSize = int(offsetof(lua_Page, data)) + blockCount * blockSize;
 
     lua_Page* page = newpage<path, type, nothrow>(L, pageset, pageSize, blockSize, blockCount);
 
