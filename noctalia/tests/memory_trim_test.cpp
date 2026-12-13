@@ -7,10 +7,75 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <fstream>
+#include <string>
 #include <sys/mman.h>
 #include <unistd.h>
 
 namespace {
+#if defined(AILUNIA_CPU_RENDERER) && defined(MADV_NOHUGEPAGE)
+  std::string mappingFlags(const void* p) {
+    const auto address = reinterpret_cast<std::uintptr_t>(p);
+    std::ifstream smaps("/proc/self/smaps");
+    std::string line;
+    bool found = false;
+    while (std::getline(smaps, line)) {
+      unsigned long start, end;
+      if (std::sscanf(line.c_str(), "%lx-%lx", &start, &end) == 2) {
+        found = start <= address && address < end;
+      } else if (found && line.starts_with("VmFlags:")) {
+        return line;
+      }
+    }
+    return {};
+  }
+
+  void checkFontPolicy(long page) {
+    char path[] = "/tmp/ailunia-font-XXXXXX.ttf";
+    const int file = ::mkstemps(path, 4);
+    constexpr std::size_t size = 2U * 1024U * 1024U;
+    TEST_CHECK(file >= 0 && ::ftruncate(file, size) == 0);
+    const unsigned char marker = 41;
+    TEST_CHECK(::pwrite(file, &marker, 1, 0) == 1);
+    const auto map = [file](std::size_t length, int flags) {
+      auto* data = static_cast<unsigned char*>(::mmap(nullptr, length, flags, MAP_PRIVATE, file, 0));
+      TEST_CHECK(data != MAP_FAILED);
+      return data;
+    };
+    auto* cold = map(size, PROT_READ);
+    auto* small = map(page, PROT_READ);
+    auto* copy = map(size, PROT_READ | PROT_WRITE);
+    auto* opted = map(size, PROT_READ);
+    ::close(file);
+    copy[0] = 73;
+    TEST_CHECK(::mprotect(copy, size, PROT_READ) == 0);
+#ifdef MADV_HUGEPAGE
+    (void)::madvise(opted, size, MADV_HUGEPAGE);
+#endif
+    const bool hasOptIn = mappingFlags(opted).contains(" hg");
+    const bool smallBefore = mappingFlags(small).contains(" nh");
+    const bool copyBefore = mappingFlags(copy).contains(" nh");
+
+    // Do not fault the cold mapping in before the first sweep.
+    memory_trim::trimFilePages();
+    const auto flags = mappingFlags(cold);
+    TEST_CHECK(!flags.empty());
+    TEST_CHECK(mappingFlags(small).contains(" nh") == smallBefore);
+    TEST_CHECK(mappingFlags(copy).contains(" nh") == copyBefore);
+    if (hasOptIn) TEST_CHECK(mappingFlags(opted).contains(" hg"));
+    // Check kernel support on a separate mapping, after the exclusions.
+    if (::madvise(small, page, MADV_NOHUGEPAGE) == 0) {
+      TEST_CHECK(flags.contains(" nh"));
+    }
+    TEST_CHECK(*static_cast<volatile unsigned char*>(cold) == marker);
+    memory_trim::trimFilePages();
+    TEST_CHECK(*static_cast<volatile unsigned char*>(cold) == marker && copy[0] == 73);
+    TEST_CHECK(::munmap(cold, size) == 0 && ::munmap(small, page) == 0);
+    TEST_CHECK(::munmap(copy, size) == 0 && ::munmap(opted, size) == 0);
+    TEST_CHECK(::unlink(path) == 0);
+  }
+#endif
+
   // Keep the probe away from the headers and string literals used by the test.
   struct alignas(65536) Probe {
     unsigned char padding[256 * 1024];
@@ -75,6 +140,9 @@ int main() {
   const int fd = ::open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC);
 #if defined(AILUNIA_CPU_RENDERER) && defined(__GLIBC__)
   checkCollation(fd, page);
+#endif
+#if defined(AILUNIA_CPU_RENDERER) && defined(MADV_NOHUGEPAGE)
+  checkFontPolicy(page);
 #endif
   const auto* probe = &kReadOnlyData.marker;
   const auto* value = static_cast<const volatile unsigned char*>(probe);
