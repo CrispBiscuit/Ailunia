@@ -1,0 +1,199 @@
+--- a/noctalia/src/app/application.cpp
++++ b/noctalia/src/app/application.cpp
+@@ -1,3 +1,78 @@
++// Local, opt-in glibc measurement for Ailunia. No paths or plugin names in the output.
++#include "scripting/luau_host.h"
++#include "system/desktop_entry.h"
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <malloc.h>
++#include <string_view>
++
++void sampleStartupMemory(std::string_view phase) {
++  static const bool enabled = [] {
++    const char* value = std::getenv("AILUNIA_STARTUP_MEMORY");
++    return value && std::strcmp(value, "1") == 0;
++  }();
++  if (!enabled) return;
++  using namespace std::chrono;
++  static const auto start = steady_clock::now();
++  const auto elapsed = duration_cast<milliseconds>(steady_clock::now() - start).count();
++  const auto info = ::mallinfo2();
++  long heap = -1;
++  long anon = 0;
++  long rss = 0;
++  long swap = 0;
++  std::FILE* in = std::fopen("/proc/self/smaps", "re");
++  if (in == nullptr) return;
++  char buffer[16384];
++  char line[4096];
++  std::setvbuf(in, buffer, _IOFBF, sizeof(buffer));
++  bool onHeap = false;
++  while (std::fgets(line, sizeof(line), in)) {
++    const auto hex = std::strspn(line, "0123456789abcdef");
++    if (hex != 0 && line[hex] == '-') {
++      onHeap = std::strstr(line, " [heap]\n") != nullptr;
++    } else if (std::strncmp(line, "Anonymous:", 10) == 0) {
++      const long kib = std::strtol(line + 10, nullptr, 10);
++      anon += kib;
++      if (onHeap) heap = (heap < 0 ? 0 : heap) + kib;
++    } else if (std::strncmp(line, "Rss:", 4) == 0) {
++      rss += std::strtol(line + 4, nullptr, 10);
++    } else if (std::strncmp(line, "Swap:", 5) == 0) {
++      swap += std::strtol(line + 5, nullptr, 10);
++    }
++  }
++  const bool complete = std::feof(in) && !std::ferror(in);
++  std::fclose(in);
++  if (!complete) return;
++  std::size_t bytes = 0;
++  std::size_t largest = 0;
++  const auto vms = LuauHost::memorySnapshot();
++  for (const auto& vm : vms) {
++    bytes += vm.bytes;
++    if (vm.bytes > largest) largest = vm.bytes;
++  }
++  long applications = -1;
++  long aliases = -1;
++  long aliasCapacity = -1024;
++  if (phase == "initUi" || phase.starts_with("loop_")) {
++    // Observe an existing list without requesting a scan.
++    const auto entries = desktopEntriesSnapshot();
++    applications = static_cast<long>(entries->size());
++    aliases = 0;
++    aliasCapacity = 0;
++    for (const auto& entry : *entries) {
++      aliases += static_cast<long>(entry.localizedNamesLower.size());
++      aliasCapacity += static_cast<long>(entry.localizedNamesLower.capacity() * sizeof(std::string));
++    }
++  }
++  std::fprintf(stderr,
++      "STARTUP_KIB %lld,%.*s,%ld,%ld,%ld,%ld,%zu,%zu,%zu,%zu,%zu,%zu,%ld,%ld,%ld\n",
++      static_cast<long long>(elapsed), static_cast<int>(phase.size()), phase.data(),
++      heap, anon, rss, swap, info.uordblks / 1024, info.fordblks / 1024,
++      info.hblkhd / 1024, vms.size(), bytes / 1024, largest / 1024, applications, aliases, aliasCapacity / 1024);
++}
++
+ #include "application.h"
+ 
+ #include "app/build_info.h"
+@@ -78,6 +153,7 @@
+     const auto start = std::chrono::steady_clock::now();
+     try {
+       fn();
++      sampleStartupMemory(label);
+     } catch (...) {
+       kLog.warn("startup phase {} failed after {:.1F}ms", label, elapsedSince(start));
+       throw;
+@@ -149,6 +225,7 @@
+ }
+ 
+ void Application::run(const std::function<void()>& startupReadyCallback) {
++  sampleStartupMemory("constructed");
+   initLogFile();
+   initLogLevelFromEnvironment();
+   kLog.info("noctalia {}", noctalia::build_info::displayVersion());
+@@ -156,6 +233,7 @@
+   // Item callbacks run from deferred work on the main loop, after the shell
+   // is initialized.
+   initEarlySessionBusAndTray();
++  sampleStartupMemory("early_bus");
+   runStartupPhase("initServices", [this] { initServices(); });
+   runStartupPhase("initPlugins", [this] {
+     // Configure the plugin registry from [plugins] before any UI consumes it, and
+--- a/noctalia/src/app/application_services.cpp
++++ b/noctalia/src/app/application_services.cpp
+@@ -1,3 +1,5 @@
++#include <string_view>
++void sampleStartupMemory(std::string_view phase);
+ #include "app/main_loop.h"
+ #include "application.h"
+ #include "application_internal.h"
+@@ -559,6 +561,7 @@
+   );
+   m_secretStore.retryAvailabilityCheck();
+   initStyleThemeAndWayland();
++  sampleStartupMemory("initStyleThemeAndWayland");
+   // initStyleThemeAndWayland() initialized i18n, so the early session bus failure
+   // can now be reported with a translated message.
+   if (m_earlySessionBusError.has_value()) {
+@@ -568,10 +571,15 @@
+     m_earlySessionBusError.reset();
+   }
+   initWaylandCallbacks();
++  sampleStartupMemory("initWaylandCallbacks");
+   initAuxServicesAndHooks();
++  sampleStartupMemory("initAuxServicesAndHooks");
+   initSystemBusServices();
++  sampleStartupMemory("initSystemBusServices");
+   initBrightnessAndPipewire();
++  sampleStartupMemory("initBrightnessAndPipewire");
+   initSessionBusServices();
++  sampleStartupMemory("initSessionBusServices");
+ }
+ 
+ void Application::initStyleThemeAndWayland() {
+--- a/noctalia/src/app/application_ui.cpp
++++ b/noctalia/src/app/application_ui.cpp
+@@ -1,3 +1,5 @@
++#include <string_view>
++void sampleStartupMemory(std::string_view phase);
+ #include "app/main_loop.h"
+ #include "application.h"
+ #include "application_internal.h"
+@@ -92,12 +94,17 @@
+ 
+ void Application::initUi() {
+   initUiRenderSurfacesAndSettings();
++  sampleStartupMemory("initUiRenderSurfacesAndSettings");
+   initLockScreenAndSession();
+   initInputDispatch();
+   initPanelManagerAndPanels();
++  sampleStartupMemory("initPanelManagerAndPanels");
+   initNotificationAndOsd();
++  sampleStartupMemory("initNotificationAndOsd");
+   initBarDockAndLayout();
++  sampleStartupMemory("initBarDockAndLayout");
+   initWidgetControllersAndCallbacks();
++  sampleStartupMemory("initWidgetControllersAndCallbacks");
+   // Wiring is complete and outputs are enumerated; build every per-output layer
+   // surface once in canonical order. initialize() above only wired dependencies.
+   reconcileOutputSurfaces();
+--- a/noctalia/src/app/main_loop.cpp
++++ b/noctalia/src/app/main_loop.cpp
+@@ -1,3 +1,5 @@
++#include <string_view>
++void sampleStartupMemory(std::string_view phase);
+ #include "app/main_loop.h"
+ 
+ #include "app/application.h"
+@@ -309,6 +311,9 @@
+ 
+ void MainLoop::run() {
+   memory_trim::Schedule reclaim;
++  const auto probeStart = std::chrono::steady_clock::now();
++  bool renderedOnce = false;
++  unsigned probeStep = 0;
+   if (idleProfileEnabled()) {
+     kLog.info(
+         "NOCTALIA_IDLE_PROFILE enabled; logging idle wake/render profile every {}s",
+@@ -691,6 +696,17 @@
+     const auto frameEnd = std::chrono::steady_clock::now();
+     if (hadRenders) reclaim.rendered(frameEnd);
+     reclaim.maybeRun(frameEnd);
++    if (hadRenders && !renderedOnce) {
++      sampleStartupMemory("first_render_drain");
++      renderedOnce = true;
++    }
++    if (probeStep == 0 && frameEnd - probeStart >= std::chrono::seconds(6)) {
++      sampleStartupMemory("loop_6s");
++      ++probeStep;
++    } else if (probeStep == 1 && frameEnd - probeStart >= std::chrono::seconds(35)) {
++      sampleStartupMemory("loop_35s");
++      ++probeStep;
++    }
+     maybeReportIdleProfile();
+   }
+ 
