@@ -5,12 +5,15 @@ import argparse
 import csv
 import os
 from pathlib import Path
+import re
 import statistics
 import sys
 import time
 
 
 MEMORY = ("Pss", "Rss", "Pss_Anon", "Pss_File", "Pss_Shmem", "SwapPss", "AnonHugePages")
+ANON_GROUPS = ("Heap", "Maps", "LabelledStack", "Other")
+VMA_HEADER = re.compile(rb"^[0-9a-f]+-[0-9a-f]+ ")
 
 
 def drm_kib(reports):
@@ -55,7 +58,32 @@ def descriptors(proc):
         return
 
 
-def sample(proc, start_ticks):
+def anonymous_rss(lines):
+    """Group smaps Anonymous bytes by VMA, in KiB. Never emit mapping names."""
+    amounts = dict.fromkeys(ANON_GROUPS, 0)
+    group = None
+    counted = False
+    for line in lines:
+        if VMA_HEADER.match(line):
+            parts = line.split(None, 5)
+            name = parts[5].strip() if len(parts) == 6 else b""
+            if name == b"[heap]":
+                group = "Heap"
+            elif not name or name.startswith(b"[anon:"):
+                group = "Maps"
+            elif name == b"[stack]" or name.startswith(b"[stack:"):
+                group = "LabelledStack"
+            else:
+                group = "Other"
+        elif group and line.startswith(b"Anonymous:"):
+            amounts[group] += int(line.split()[1])
+            counted = True
+    if not counted:
+        raise SystemExit("No Anonymous entries in smaps")
+    return [amounts[k] for k in ANON_GROUPS]
+
+
+def sample(proc, start_ticks, anon_maps=False):
     memory = {}
     for line in (proc / "smaps_rollup").read_text().splitlines():
         key, _, value = line.partition(":")
@@ -63,9 +91,13 @@ def sample(proc, start_ticks):
             memory[key] = int(value.split()[0])
     threads = len(list((proc / "task").iterdir()))
     resident = drm_kib(descriptors(proc))
+    groups = []
+    if anon_maps:
+        with (proc / "smaps").open("rb") as maps:
+            groups = anonymous_rss(maps)
     if (proc / "stat").read_text().rsplit(")", 1)[1].split()[19] != start_ticks:
         raise SystemExit("Ailunia restarted during sampling")
-    return [threads, *(memory.get(k) for k in MEMORY), resident]
+    return [threads, *(memory.get(k) for k in MEMORY), resident, *groups]
 
 
 def main():
@@ -73,6 +105,8 @@ def main():
     parser.add_argument("pid", type=int, help="PID of the running desktop shell")
     parser.add_argument("--count", type=int, default=75)
     parser.add_argument("--interval-ms", type=int, default=1000)
+    parser.add_argument("--anon-maps", action="store_true",
+                        help="also read smaps for anonymous RSS by mapping group (extra sampling cost)")
     args = parser.parse_args()
     if min(args.pid, args.count, args.interval_ms) < 1:
         parser.error("PID, count and interval must be positive")
@@ -81,13 +115,14 @@ def main():
         parser.error("select your own running Ailunia process")
     start_ticks = (proc / "stat").read_text().rsplit(")", 1)[1].split()[19]
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(["elapsed_ms", "threads", *(k + "_KiB" for k in MEMORY), "DRM_resident_clients_KiB"])
+    extra = [f"AnonRSS_{k}_KiB" for k in ANON_GROUPS] if args.anon_maps else []
+    writer.writerow(["elapsed_ms", "threads", *(k + "_KiB" for k in MEMORY), "DRM_resident_clients_KiB", *extra])
     started = time.monotonic()
     values = []
     for index in range(args.count):
         time.sleep(max(0, started + index * args.interval_ms / 1000 - time.monotonic()))
         elapsed = round((time.monotonic() - started) * 1000)
-        row = sample(proc, start_ticks)
+        row = sample(proc, start_ticks, args.anon_maps)
         writer.writerow([elapsed, *row])
         sys.stdout.flush()
         values.append(row[:3])

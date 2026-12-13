@@ -21,7 +21,7 @@ zui 版 Noctalia：用 **zui (Zig/Vulkan)** 替换 noctalia 的 **GLES + Cairo/P
 | 基线 | noctalia 5.7.0（上游 fork），只保留 umbriel driver |
 | 引擎 | zui（Zig + Vulkan），通过 C ABI 薄封装嵌入 |
 | 语言 | C++23（noctalia 现有代码）+ Zig（zui） |
-| 目标内存 | **40–55 MB**（不是 20 MB，原因见 `docs/04-measurements.md`） |
+| 目标内存 | 加载 12 个插件，时钟和壁纸正常，面板全关，启动稳定后[主进程 75 点 PSS 中位数 ≤ 24 MiB](docs/16-memory.md#12-插件空闲验收) |
 | 工程量 | 17–23 周 ≈ 4–6 人月 |
 | 首版可用 | 1.5–2 个月 |
 | 外观/动效等价 | 3–4 个月 |
