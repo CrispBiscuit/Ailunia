@@ -1,5 +1,7 @@
 # 04 实测数据（本机）
 
+本页保留早期选型数据。Ailunia 的当前目标和测量步骤见[12 插件空闲验收](16-memory.md#12-插件空闲验收)。
+
 机器：Intel UHD 核显（iris）、umbriel、4K@1.5x。
 方法：`/proc/PID/smaps_rollup` 的 PSS/RSS/Pss_File/Pss_Anon；headless 环境为
 headless wlroots + 嵌套 umbriel，使用真实 `~/.config/noctalia`、11 个启用插件。
