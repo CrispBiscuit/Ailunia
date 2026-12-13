@@ -448,13 +448,13 @@ namespace {
     entry.comment = localizedValue(language, localizedComments, entry.comment);
     entry.keywords = localizedValue(language, localizedKeywords, entry.keywords);
 
-    entry.localizedNamesLower.reserve(localizedNames.size() + 1);
+    entry.nameLower = StringUtils::toLower(entry.name);
     auto appendNameAlias = [&](std::string_view name) {
-      const std::string lower = StringUtils::toLower(name);
+      std::string lower = StringUtils::toLower(name);
       if (!lower.empty()
-          && lower != StringUtils::toLower(entry.name)
+          && lower != entry.nameLower
           && !std::ranges::contains(entry.localizedNamesLower, lower)) {
-        entry.localizedNamesLower.push_back(lower);
+        entry.localizedNamesLower.push_back(std::move(lower));
       }
     };
     appendNameAlias(defaultName);
@@ -462,8 +462,11 @@ namespace {
       appendNameAlias(name);
     }
 
+    // Many locales repeat the same title. Keep only the distinct search
+    // aliases in the long-lived application index.
+    entry.localizedNamesLower.shrink_to_fit();
+
     // Pre-lowercase for matching
-    entry.nameLower = StringUtils::toLower(entry.name);
     entry.genericNameLower = StringUtils::toLower(entry.genericName);
     entry.keywordsLower = StringUtils::toLower(entry.keywords);
     entry.categoriesLower = StringUtils::toLower(entry.categories);
