@@ -3,6 +3,7 @@
 #include "system/desktop_entry.h"
 #include "tests/test_check.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -49,7 +50,9 @@ int main(int argc, char* argv[]) {
         << "Name[en@shaw]=𐑛𐑦𐑕𐑒 Locale Probe\n"
         << "Name[ru]=Диски Locale Probe\n"
         << "Name[pt_BR]=Discos Locale Probe\n"
+        << "Name[en_GB]=DISK LOCALE PROBE\n"
         << "Name[zh]=磁盘 Locale Probe\n"
+        << "Name[zh_TW]=磁盘 Locale Probe\n"
         << "Name[zh_CN]=软件\n"
         << "GenericName=Storage Utility\n"
         << "GenericName[ru]=Дисковая утилита\n"
@@ -68,7 +71,10 @@ int main(int argc, char* argv[]) {
   TEST_CHECK(findEntry("noctalia-locale-probe").name == "软件");
 
   setDesktopEntryLanguage("en");
-  TEST_CHECK(findEntry("noctalia-locale-probe").name == "Disk Locale Probe");
+  const auto& english = findEntry("noctalia-locale-probe");
+  TEST_CHECK(english.name == "Disk Locale Probe");
+  TEST_CHECK(std::ranges::count(english.localizedNamesLower, "磁盘 locale probe") == 1);
+  TEST_CHECK(!std::ranges::contains(english.localizedNamesLower, english.nameLower));
 
   AppProvider provider(nullptr, nullptr);
   provider.initialize();
