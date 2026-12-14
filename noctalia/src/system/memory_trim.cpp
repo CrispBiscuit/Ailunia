@@ -270,6 +270,8 @@ namespace memory_trim {
     Mapping mapping;
     bool inMapping = false;
 
+    // Normally line is the VmFlags record. If it is missing, the next header
+    // or EOF also flushes the mapping, skipping advice that needs those flags.
     const auto flush = [&] {
       if (!inMapping) {
         return;
