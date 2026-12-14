@@ -119,6 +119,17 @@ public:
     panel.setScopedProvider("Grid");
     panel.onInputChanged("");
     TEST_CHECK(panel.supportsResultGrid());
+
+    // Closing drops both high-water marks. The next query must no longer
+    // be scoped to the last provider and must rebuild both result lists.
+    panel.m_results.reserve(512);
+    panel.m_allResults.reserve(512);
+    panel.onClose();
+    TEST_CHECK(panel.m_results.empty() && panel.m_results.capacity() == 0);
+    TEST_CHECK(panel.m_allResults.empty() && panel.m_allResults.capacity() == 0);
+    panel.onInputChanged("test");
+    TEST_CHECK(panel.m_results.size() == 2 && panel.m_allResults.size() == 2);
+    TEST_CHECK(!panel.supportsResultGrid());
   }
 
   static void initialize(LauncherPanel& panel, Segmented& navigation, Segmented& categories) {

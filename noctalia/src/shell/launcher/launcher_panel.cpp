@@ -2405,8 +2405,10 @@ void LauncherPanel::onClose() {
   }
 
   m_query.clear();
-  m_results.clear();
-  m_allResults.clear();
+  // A closed launcher can outlive both the query and a large result set.
+  // Release the two backing arrays here, while keeping capacity during input.
+  std::vector<LauncherResult>{}.swap(m_results);
+  std::vector<LauncherResult>{}.swap(m_allResults);
   m_scopedProviderId.clear();
   m_scopedPlaceholder.clear();
   m_activeCategoryType = All;
