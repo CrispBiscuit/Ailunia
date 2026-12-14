@@ -58,6 +58,7 @@ namespace {
     std::uint64_t lockedKiB = UINT64_MAX;
     bool executable = false;
     bool fileData = false;
+    bool fontFile = false;
     bool heap = false;
   };
 
@@ -127,7 +128,8 @@ namespace {
 #endif
     out.executable = perms == "r-xp";
     const bool fontCache = perms == "r--s" && path.contains("/fontconfig/") && path.contains(".cache-");
-    out.fileData = fontCache || (perms == "r--p" && isFontFile(path));
+    out.fontFile = perms == "r--p" && isFontFile(path);
+    out.fileData = fontCache || out.fontFile;
 #if defined(AILUNIA_CPU_RENDERER) && defined(__GLIBC__)
     // glibc may map a separate collation table for a locale. One lookup
     // during startup can leave a whole file-backed huge page resident.
@@ -290,6 +292,16 @@ namespace memory_trim {
           || mapping.rssKiB == UINT64_MAX) {
         return;
       }
+#if defined(AILUNIA_CPU_RENDERER) && defined(MADV_NOHUGEPAGE)
+      // Advise sparse, private font mappings before promotion, even if a
+      // previous sweep left them cold. Changing the mapping policy does not
+      // split a large folio already in the page cache. Honour explicit opt-in.
+      constexpr std::size_t kLargeFontBytes = 2U * 1024U * 1024U;
+      if (mapping.fontFile && mapping.end - mapping.start >= kLargeFontBytes
+          && line.starts_with("VmFlags:") && !line.contains(" nh") && !line.contains(" hg")) {
+        (void)::madvise(reinterpret_cast<void*>(mapping.start), mapping.end - mapping.start, MADV_NOHUGEPAGE);
+      }
+#endif
       // The ELF loader walk below can fault in previously cold headers.
       if (mapping.rssKiB == 0 && (mapping.offset != 0 || mapping.executable || mapping.fileData || pagemap < 0)) return;
       if (pagemap < 0) {
