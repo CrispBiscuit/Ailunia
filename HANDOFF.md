@@ -2,6 +2,16 @@
 
 [PR #3](https://github.com/lovesion/Ailunia/pull/3) 从 `CrispBiscuit:followup/zui-cache-and-controls` 指向 `lovesion:master@b8d75c5`。[此前记录](https://github.com/CrispBiscuit/Ailunia/blob/796f893d80bca43d93d044c19f073e11ce760656/HANDOFF.md)保留早期包和回滚索引。原始 [HANDOVER.md](HANDOVER.md) 按编写时的状态保留。
 
+## 2026-12-14 · 合入与收尾
+
+[#7](https://github.com/lovesion/Ailunia/pull/7) `688959f76`、[#8](https://github.com/lovesion/Ailunia/pull/8) `e46940c83`、[#9](https://github.com/lovesion/Ailunia/pull/9) `4291a657c` 已合入 master `045e62699`，合并提交依次为 `a8c60a1d3`、`d64f09f64`、`045e62699`。评审意见引出的 [#10](https://github.com/lovesion/Ailunia/pull/10) `d1ade84a5` 随后合入 `5afe900ad`：纹理管理器解绑时跳过回收与析构清理、解码完成改走既有失败通知，并说明 `flush()` 通常由 `VmFlags:` 行触发。四条 `CrispBiscuit:*` 分支已删除。
+
+合入前在本机复核：CPU 构建（`-Dzui=true -Dcpu_renderer=true`）基线 225 项，各分支 226 / 225 / 225 项，三者合用 226 项全部通过；默认 Vulkan 合用 225 项全部通过。`#10` 另在 CPU 与默认 Vulkan 构建分别重编 `async_texture_cache_test`、`memory_trim_test`，四次通过，CPU 全量 226 项也通过。用例需要 `NOCTALIA_LIBRARY_ASSETS_DIR` 与 `NOCTALIA_APP_ASSETS_DIR`，否则 18 项因缺资产失败。单独在隔离的无头 umbriel 上跑 `cpu_lifecycle --cold-pictures`，warm 40 → cold 36，活跃图片和另一窗口预留的图片都保留，退出码 0。三项合用后 `origin/master` 的树为 `b06a40e8`，与实测树一致。
+
+12 插件合用版仍高于验收：九次开关后逐点 `Pss_Anon + Pss_Shmem` 为 26,412 KiB（最小 26,388），比 24,576 高 1,836 KiB；文件页和字体映射已随 #7、#9 回收，启动窗 21,604 KiB 达标。数据与后端口径见[内存](docs/16-memory.md#三项合入后的-12-插件对照--2026-12-14)。
+
+下一步要动匿名内存，并且只能在新启动的离线客体里取数。`E:\VMs\Ailunia-CachyOS` 目前从本机不可达，归属分析、两轮换序和安装包长测都先挂着；本机只做构建、单元测试和机制验证。
+
 ## 交付和环境
 
 - `D:\Github\Ailunia`，本机复查脚本和包位于 `scratch/handoff/idle4`。程序提交 `4c33ba7`，`ailunia-4c33ba7-linux-x86_64.tar.gz` 的 SHA-256 为 `901dffb0003f13a1b504f75d170d9c6c7e33136e0cb4ce93cc7b7989e8d07a1e`。含 `usr/local` 安装树和许可证，已核对链接和 112 个文件。未在笔记本部署。保留 `5d1b2ee` 回滚包。

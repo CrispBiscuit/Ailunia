@@ -1,6 +1,6 @@
 # Goal
 
-按 [Ailunia 交接](HANDOVER.md) 解决 [#4](https://github.com/lovesion/Ailunia/issues/4) 和影响桌面使用的问题。保持现有功能、动画、输入和脚本隔离。常驻目标 PSS < 50 MiB、RSS < 100 MiB。进一步争取无插件基线 RSS 20 MiB、单插件增量 ≤ 1 MiB。可见时延、驻留、CPU 和线程分别核对。
+按 [Ailunia 交接](HANDOVER.md) 解决 [#4](https://github.com/lovesion/Ailunia/issues/4) 和影响桌面使用的问题。保持现有功能、动画、输入和脚本隔离。常驻目标 PSS < 50 MiB、RSS < 100 MiB。进一步争取无插件基线 RSS 20 MiB、单插件增量 ≤ 1 MiB。可见时延、驻留、CPU 和线程分别核对。维护者的 12 插件验收按逐点 `Pss_Anon + Pss_Shmem` 中位数 ≤ 24,576 KiB 复核，见[内存](docs/16-memory.md#三项合入后的-12-插件对照--2026-12-14)。
 
 # Done When
 
@@ -22,5 +22,8 @@
 - [x] 对照 23 / 32 / 0 个 VM 的树和字典、顶点特化、CPU 合成原型。后者实测空闲 RSS 20.85 与 21.68 MiB，模糊和画质仍有差异，不作为默认后端。
 - [x] 核对改名、仅修模块和时间戳变化，保留[逐阶段证据](docs/assets/retained-entry-recovery.csv)。
 - [x] 将[实测 CPU 源码、后续原型和图集补丁](experiments/rendering/README.md)独立存放，核对源码哈希、两版链接、日历原图和补丁适用性。保持默认 Vulkan 构建。
+- [x] 复核并合入 #7、#8、#9 与其收尾 #10：本机 CPU 构建 226 项、默认 Vulkan 构建 225 项全通过，隔离无头 umbriel 的 `cpu_lifecycle --cold-pictures` 通过，三项合用树为 `b06a40e8`。
+- [ ] 拆分 12 插件九次开关后的匿名内存增量，争取 `Pss_Anon + Pss_Shmem` 中位数 ≤ 24,576 KiB（合用版现 26,412，差 1,836）。
+- [ ] 客体可用后按同一协议复测三项合并版，并补完整安装包的 70 分钟长测。
 - [ ] 插件修复后的完整安装包尚未长测。双画布路径缓存回收、顶点特化动画、插件分配和 CPU 原型真实配置仍需复核。
 - [ ] [新版原机长测](https://github.com/lovesion/Ailunia/pull/3#issuecomment-7648363894)待维护者回复，单列 Intel 驱动、私有插件、原机主题和交换。
