@@ -80,7 +80,7 @@ AsyncTextureCache::~AsyncTextureCache() {
 
   m_decodes.stop();
 
-  if (!m_entries.empty()) {
+  if (m_textureManager != nullptr && !m_entries.empty()) {
     makeCurrent();
     for (auto& [key, entry] : m_entries) {
       (void)key;
@@ -90,7 +90,9 @@ AsyncTextureCache::~AsyncTextureCache() {
     }
     m_entries.clear();
   }
-  m_textureManager->cleanup();
+  if (m_textureManager != nullptr) {
+    m_textureManager->cleanup();
+  }
 
   if (m_eventFd >= 0) {
     ::close(m_eventFd);
@@ -248,7 +250,7 @@ void AsyncTextureCache::dispatch(const std::vector<pollfd>& fds, std::size_t sta
       continue;
     }
 
-    if (job.failed || job.rgba.empty() || job.width <= 0 || job.height <= 0) {
+    if (m_textureManager == nullptr || job.failed || job.rgba.empty() || job.width <= 0 || job.height <= 0) {
       entryIt->second.failed = true;
       notifyReady(job.request, {});
       continue;
@@ -275,6 +277,10 @@ void AsyncTextureCache::dispatch(const std::vector<pollfd>& fds, std::size_t sta
 void AsyncTextureCache::trimUnused(std::size_t maxUnusedEntries) { pruneUnusedEntries(maxUnusedEntries); }
 
 void AsyncTextureCache::trimColdPixels(std::size_t budgetBytes, std::chrono::steady_clock::time_point cutoff) {
+  if (m_textureManager == nullptr || m_entries.empty()) {
+    return;
+  }
+
   // Use the uploaded dimensions, not the source file dimensions. These handles
   // come from loadFromRgba, with four bytes per pixel in the CPU renderer.
   using It = decltype(m_entries)::iterator;

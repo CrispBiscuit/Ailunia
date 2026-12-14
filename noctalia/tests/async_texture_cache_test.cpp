@@ -90,5 +90,26 @@ int main() {
   cache.release(first);
   cache.trimUnused();
   TEST_CHECK(!cache.peek(live).valid() && !cache.failed(failed));
+
+  // Detached caches can still receive an idle sweep and a decode completion.
+  cache.setTextureManager(nullptr);
+  cache.trimColdPixels(0, Clock::now());
+  std::vector<TextureHandle> notifications;
+  const auto subscription =
+      cache.subscribeReady(first, [&](TextureHandle handle) { notifications.push_back(handle); });
+  TEST_CHECK(!load(cache, first).valid());
+  TEST_CHECK(cache.failed(first) && notifications.size() == 1 && !notifications.front().valid());
+  cache.release(first);
+  cache.trimUnused();
+
+  // A fresh request can upload after rebinding. Leave the cache detached at exit.
+  cache.setTextureManager(&textures);
+  const auto restored = load(cache, first);
+  TEST_CHECK(restored.valid() && !cache.failed(first));
+  TEST_CHECK(notifications.size() == 2 && notifications.back().id == restored.id);
+  cache.release(first);
+  cache.trimColdPixels(0, Clock::now());
+  TEST_CHECK(!cache.peek(first).valid() && notifications.size() == 2);
+  cache.setTextureManager(nullptr);
   return 0;
 }
