@@ -260,6 +260,32 @@ namespace {
     TEST_CHECK(sameMetrics(hiA, hiB));
   }
 
+  void fontContextReleaseCase(CairoTextRenderer& renderer) {
+    constexpr std::string_view text = "The quick brown fox jumps over the lazy dog";
+    constexpr float fontSize = 14.0F;
+    const TextFont font{.family = ""};
+
+    // Measure at two scales so both the metrics cache and the font metrics
+    // cache hold entries, then drop the Pango font map and re-measure.
+    const auto before = renderer.measure(1.25F, text, fontSize, font);
+    const auto beforeFont = renderer.measureFont(1.25F, fontSize, font);
+    renderer.releaseFontContext();
+
+    const auto after = renderer.measure(1.25F, text, fontSize, font);
+    const auto afterFont = renderer.measureFont(1.25F, fontSize, font);
+    TEST_CHECK(sameMetrics(before, after));
+    TEST_CHECK(std::abs(beforeFont.top - afterFont.top) < 0.01F);
+    TEST_CHECK(std::abs(beforeFont.bottom - afterFont.bottom) < 0.01F);
+    TEST_CHECK(std::abs(beforeFont.capHeight - afterFont.capHeight) < 0.01F);
+
+    // Releasing twice must not touch a context that is already gone, and the
+    // renderer must keep drawing with the replacement context.
+    renderer.releaseFontContext();
+    CairoTextRendererTestAccess access;
+    TEST_CHECK(access.draw(renderer, text, 1.25F));
+    TEST_CHECK(access.uploads > 0);
+  }
+
   void middleEllipsisSpacingCase(CairoTextRenderer& renderer) {
     // The literal and Pango's inserted ellipsis must come from the same
     // fixed-pitch face for the six-letter reference to be meaningful.
@@ -352,6 +378,7 @@ int main() {
 
   scaleKeyedCacheCase(renderer);
   wrappingBoundaryCase(renderer);
+  fontContextReleaseCase(renderer);
   middleEllipsisSpacingCase(renderer);
   fallbackEllipsisSpacingCase(renderer);
   fractionalScaleResizeStabilityCase();

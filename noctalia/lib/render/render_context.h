@@ -36,6 +36,8 @@ public:
   // Returns false if the surface could not be made current (e.g. teardown);
   // best-effort callers may ignore it, render paths must skip the frame.
   bool makeCurrent(RenderTarget& target);
+  // Drops the text renderer's Pango font map and cached scaled fonts.
+  void releaseTextFontCaches() { m_textRenderer.releaseFontContext(); }
   void setTextFontFamily(std::string family);
   // Default multiplier for every text size, for targets without their own (RenderTarget::setTextScale).
   // Clamped by clampTextScale(). Bumps the text metrics generation.
