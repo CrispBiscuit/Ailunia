@@ -37,6 +37,7 @@
 #include "pipewire/pipewire_spectrum.h"
 #include "pipewire/pipewire_spectrum_poll_source.h"
 #include "pipewire/wireplumber_mixer.h"
+#include "render/backend/render_backend.h"
 #include "scripting/plugin_ipc.h"
 #include "scripting/plugin_script_watcher.h"
 #include "scripting/plugin_runtime_context.h"
@@ -228,6 +229,17 @@ void Application::run(const std::function<void()>& startupReadyCallback) {
   if (startupReadyCallback) {
     startupReadyCallback();
   }
-  m_mainLoop->run();
+  MainLoop::IdleMaintenance trimImages;
+#ifdef AILUNIA_CPU_RENDERER
+  if (defaultRenderBackendUsesZui()) {
+    trimImages = [this](auto now) {
+      // Hold up to a full cache of 128x128 icons after one reclaim interval.
+      // Larger pictures use the same cold budget, without resizing active art.
+      constexpr std::size_t kColdPixelBytes = 8U * 1024U * 1024U;
+      m_asyncTextureCache.trimColdPixels(kColdPixelBytes, now - memory_trim::kMaxInterval);
+    };
+  }
+#endif
+  m_mainLoop->run(trimImages);
   kLog.info("shutdown");
 }

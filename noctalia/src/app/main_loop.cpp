@@ -307,7 +307,7 @@ namespace {
 MainLoop::MainLoop(WaylandConnection& wayland, Bar& bar, PollSourcesProvider sourcesProvider)
     : m_wayland(wayland), m_bar(bar), m_sourcesProvider(std::move(sourcesProvider)) {}
 
-void MainLoop::run() {
+void MainLoop::run(const IdleMaintenance& beforeReclaim) {
   memory_trim::Schedule reclaim;
   if (idleProfileEnabled()) {
     kLog.info(
@@ -690,6 +690,9 @@ void MainLoop::run() {
     // Finish Wayland I/O and deliver the frame before purging cold code.
     const auto frameEnd = std::chrono::steady_clock::now();
     if (hadRenders) reclaim.rendered(frameEnd);
+    if (beforeReclaim && frameEnd >= reclaim.deadline()) {
+      beforeReclaim(frameEnd);
+    }
     reclaim.maybeRun(frameEnd);
     maybeReportIdleProfile();
   }

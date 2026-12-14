@@ -93,8 +93,14 @@ namespace soft_probe {
   struct Picture {
     Image image{nullptr, cairo_surface_destroy};
     std::size_t refs = 0;
-    std::uint64_t used = 0, revision = 0;
+    std::uint64_t used = 0, revision = 0, unusedSinceNs = 0;
     bool repeat = false;
+
+    void unpin() {
+      if (--refs == 0) {
+        unusedSinceNs = ailunia_zui_now_ns();
+      }
+    }
   };
   struct NameHash {
     using is_transparent = void;
@@ -109,9 +115,9 @@ namespace soft_probe {
     std::uint64_t serial = 0, pictureBytes = 0, glyphBytes = 0;
     std::uint64_t mapped = 0, busy = 0, peakMapped = 0, peakBusy = 0;
     std::uint64_t uploads = 0, uploadedBytes = 0, uploadNs = 0, evictions = 0;
-    void trim(std::uint64_t budget) {
+    void trim(std::uint64_t budget, std::uint64_t cutoffNs = std::numeric_limits<std::uint64_t>::max()) {
       for (auto it = images.begin(); it != images.end() && pictureBytes > budget;) {
-        if (it->second.refs != 0) {
+        if (it->second.refs != 0 || it->second.unusedSinceNs > cutoffNs) {
           ++it;
           continue;
         }
@@ -255,7 +261,7 @@ struct ailunia_zui {
 
   static void unpin(std::vector<Picture*>& refs) {
     for (auto* p : refs) {
-      --p->refs;
+      p->unpin();
     }
     refs.clear();
   }
@@ -310,7 +316,7 @@ struct ailunia_zui {
       if (p->used == serial) {
         return false;
       }
-      --p->refs;
+      p->unpin();
       return true;
     });
     unpin(active);
@@ -656,6 +662,18 @@ void ailunia_zui_trim_idle() {
       }
     }
     c->last = 0;
+  }
+
+  // A quiet display may never submit the next frame that drops expired
+  // sources. Reclaim only unpinned Cairo copies, once per shared atlas.
+  // Active scenes and reservations on other surfaces still hold a pin.
+  constexpr std::uint64_t graceNs = 30'000'000'000ULL;
+  if (t >= graceNs) {
+    for (const auto& slot : soft_probe::shared) {
+      if (auto atlas = slot.second.lock()) {
+        atlas->trim(0, t - graceNs);
+      }
+    }
   }
 }
 void ailunia_zui_memory_info(ailunia_zui* c, ailunia_zui_memory* out) {

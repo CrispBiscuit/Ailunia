@@ -5,6 +5,7 @@
 #include "render/core/color.h"
 #include "render/core/texture_handle.h"
 
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -93,6 +94,9 @@ public:
   void invalidatePath(const std::string& path);
 
   void trimUnused(std::size_t maxUnusedEntries = 0);
+  // Keep recent releases available for immediate rebinding. The budget only
+  // covers older, unreferenced RGBA pixels, independent of the entry limit.
+  void trimColdPixels(std::size_t budgetBytes, std::chrono::steady_clock::time_point cutoff);
   void abandonGpuResources() noexcept;
   void reloadResidentTextures();
 
@@ -112,6 +116,7 @@ private:
     int refCount = 0;
     bool failed = false;
     std::uint64_t lastTouch = 0;
+    std::chrono::steady_clock::time_point releasedAt{};
   };
 
   struct DecodedJob {

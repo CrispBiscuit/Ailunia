@@ -187,6 +187,7 @@ void AsyncTextureCache::release(const ImageDecodeRequest& request) {
     // forth. Owners that truly tear down the view can explicitly trim unused
     // entries once those consumers are gone.
     touchEntry(it->second);
+    it->second.releasedAt = std::chrono::steady_clock::now();
     pruneUnusedEntries(kMaxUnusedResidentEntries);
     return;
   }
@@ -272,6 +273,51 @@ void AsyncTextureCache::dispatch(const std::vector<pollfd>& fds, std::size_t sta
 }
 
 void AsyncTextureCache::trimUnused(std::size_t maxUnusedEntries) { pruneUnusedEntries(maxUnusedEntries); }
+
+void AsyncTextureCache::trimColdPixels(std::size_t budgetBytes, std::chrono::steady_clock::time_point cutoff) {
+  // Use the uploaded dimensions, not the source file dimensions. These handles
+  // come from loadFromRgba, with four bytes per pixel in the CPU renderer.
+  using It = decltype(m_entries)::iterator;
+  const auto eligible = [cutoff](const Entry& entry) {
+    return entry.refCount == 0 && entry.handle.valid() && entry.releasedAt <= cutoff;
+  };
+  const auto bytes = [](const TextureHandle& handle) {
+    return static_cast<std::uint64_t>(handle.width) * static_cast<std::uint64_t>(handle.height) * 4;
+  };
+
+  // Avoid allocating and sorting on the usual, small-icon path.
+  auto fits = [&] {
+    auto remaining = budgetBytes;
+    for (const auto& item : m_entries) {
+      const auto& entry = item.second;
+      if (!eligible(entry)) continue;
+      const auto cost = bytes(entry.handle);
+      if (cost > remaining) return false;
+      remaining -= static_cast<std::size_t>(cost);
+    }
+    return true;
+  };
+  if (fits()) return;
+
+  std::vector<It> cold;
+  for (auto it = m_entries.begin(); it != m_entries.end(); ++it) {
+    if (eligible(it->second)) cold.push_back(it);
+  }
+  std::ranges::sort(cold, [](const It& a, const It& b) { return a->second.lastTouch > b->second.lastTouch; });
+
+  // A single oversized image should not displace every smaller thumbnail.
+  makeCurrent();
+  for (const auto it : cold) {
+    auto& handle = it->second.handle;
+    const auto size = bytes(handle);
+    if (size <= budgetBytes) {
+      budgetBytes -= static_cast<std::size_t>(size);
+    } else {
+      m_textureManager->unload(handle);
+      m_entries.erase(it);
+    }
+  }
+}
 
 void AsyncTextureCache::abandonGpuResources() noexcept {
   if (m_textureManager != nullptr) {
