@@ -58,12 +58,6 @@ public:
   void initialize(RenderBackend* backend, TextureManager* textures);
   void cleanup();
 
-  // Drop the Pango font map, its Pango font and Cairo scaled-font caches, and
-  // this renderer's text caches, then install a fresh empty context. Reopening
-  // a panel loads fonts lazily again, so memory tracks the visible UI instead
-  // of every size a panel has ever measured.
-  void releaseFontContext();
-
   void setFontFamily(std::string family);
   void setBaseDirection(bool rtl);
   void notifyFontConfigChanged();
@@ -263,8 +257,6 @@ private:
   void evict(CacheMap::iterator it);
   void evictIfNeeded();
   void clearCaches();
-  // Builds the Pango font map and context from the current font settings.
-  void createFontContext();
   // Re-read fontconfig when a font has been registered (by any surface) since the
   // last measure/draw, so newly loaded plugin fonts become resolvable here.
   void maybeSyncFontConfig();

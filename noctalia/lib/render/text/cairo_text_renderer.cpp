@@ -362,23 +362,6 @@ void CairoTextRenderer::initialize(RenderBackend* backend, TextureManager* textu
     kLog.warn("cairo version {} (<1.18): COLR v1 color emoji will not render", cairo_version_string());
   }
 
-  createFontContext();
-
-  // Reserve bucket count up front so CacheMap iterators remain stable for the
-  // lifetime of every entry; we rely on that stability to keep LRU list
-  // entries (which hold map iterators) valid.
-  m_cache.max_load_factor(1.0F);
-  m_cache.reserve(kMaxCacheEntries + 16);
-
-  m_metricsCache.max_load_factor(1.0F);
-  m_metricsCache.reserve(kMaxMetricsEntries + 16);
-
-  m_fontMetricsCache.max_load_factor(1.0F);
-  m_fontMetricsCache.reserve(kMaxFontMetricsEntries + 16);
-  clearGlyphAtlas();
-}
-
-void CairoTextRenderer::createFontContext() {
   m_fontMap = pango_cairo_font_map_new();
   m_pangoContext = pango_font_map_create_context(m_fontMap);
   pango_context_set_base_dir(m_pangoContext, m_baseDirRtl ? PANGO_DIRECTION_RTL : PANGO_DIRECTION_LTR);
@@ -394,21 +377,19 @@ void CairoTextRenderer::createFontContext() {
   cairo_font_options_set_antialias(fontOptions, CAIRO_ANTIALIAS_GRAY);
   pango_cairo_context_set_font_options(m_pangoContext, fontOptions);
   cairo_font_options_destroy(fontOptions);
-}
 
-void CairoTextRenderer::releaseFontContext() {
-  if (m_pangoContext == nullptr || m_fontMap == nullptr) {
-    return;
-  }
-  // Glyph atlas entries are keyed by PangoFont pointers, so they cannot outlive
-  // this font map. Drop them together with the whole-string text tiles.
-  clearCaches();
-  g_object_unref(m_pangoContext);
-  m_pangoContext = nullptr;
-  g_object_unref(m_fontMap);
-  m_fontMap = nullptr;
-  m_syncedFontGeneration = text::fontConfigGeneration();
-  createFontContext();
+  // Reserve bucket count up front so CacheMap iterators remain stable for the
+  // lifetime of every entry; we rely on that stability to keep LRU list
+  // entries (which hold map iterators) valid.
+  m_cache.max_load_factor(1.0F);
+  m_cache.reserve(kMaxCacheEntries + 16);
+
+  m_metricsCache.max_load_factor(1.0F);
+  m_metricsCache.reserve(kMaxMetricsEntries + 16);
+
+  m_fontMetricsCache.max_load_factor(1.0F);
+  m_fontMetricsCache.reserve(kMaxFontMetricsEntries + 16);
+  clearGlyphAtlas();
 }
 
 void CairoTextRenderer::cleanup() {
